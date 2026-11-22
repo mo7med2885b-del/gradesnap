@@ -79,16 +79,20 @@ function detectInferenceSource(result: GenerateContentResult): "on-device" | "cl
     : "cloud";
 }
 
-async function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const s = String(reader.result || "");
-      resolve(s.includes(",") ? s.split(",")[1] : s);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
+async function resizeImageToBase64(file: File, maxDim = 1024): Promise<{ data: string; mimeType: string }> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D context unavailable");
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close();
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+  return { data: dataUrl.split(",")[1], mimeType: "image/jpeg" };
 }
 
 export async function checkChromeNanoStatus(): Promise<{ state: string; label: string }> {
@@ -178,11 +182,11 @@ export async function gradeWorksheetPhoto(
     },
   });
 
-  const base64 = await fileToBase64(file);
+  const resized = await resizeImageToBase64(file, 1024);
   const start = performance.now();
   const result = await model.generateContent([
     prompt,
-    { type: "inlineData", inlineData: { mimeType: file.type || "image/jpeg", data: base64 } },
+    { type: "inlineData", inlineData: { mimeType: resized.mimeType, data: resized.data } },
   ]);
   const latencyMs = Math.round(performance.now() - start);
   const rawJson = result.response.text();

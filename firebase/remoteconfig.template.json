@@ -5,8 +5,8 @@
       "description": "Hybrid mode for worksheet grading: PREFER_ON_DEVICE | ONLY_IN_CLOUD | ONLY_ON_DEVICE"
     },
     "cloud_model": {
-      "defaultValue": { "value": "gemini-3.8-flash" },
-      "description": "Current cloud Gemini model for fallback grading, parent reports, translation, and class summaries"
+      "defaultValue": { "value": "gemini-3.5-flash-lite" },
+      "description": "Fast current cloud Gemini model for fallback grading, parent reports, translation, and class summaries"
     },
     "tts_model": {
       "defaultValue": { "value": "gemini-3.8-flash-tts" },

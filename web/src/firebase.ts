@@ -38,7 +38,7 @@ export interface FirebaseServices {
 
 const DEFAULT_RUNTIME_CONFIG: RuntimeConfig = {
   gradingInferenceMode: "PREFER_ON_DEVICE",
-  cloudModel: "gemini-3.8-flash",
+  cloudModel: "gemini-3.5-flash-lite",
   ttsModel: "gemini-3.8-flash-tts",
   dailyCloudGradingCap: 30,
   lowConfidenceThreshold: "medium",
