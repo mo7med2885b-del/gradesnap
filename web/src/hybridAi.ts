@@ -2,10 +2,12 @@ import {
   getGenerativeModel,
   InferenceMode,
   InferenceSource,
+  ResponseModality,
   Schema,
   type GenerateContentResult,
+  type InlineDataPart,
 } from "firebase/ai";
-import { getFirebaseServices } from "./firebase";
+import { getCachedRuntimeConfig, getFirebaseServices } from "./firebase";
 import sampleData from "../../shared/sample-class/sample-assignment.json";
 
 export interface GradedAnswer {
@@ -109,9 +111,10 @@ export async function checkChromeNanoStatus(): Promise<string> {
 export async function gradeWorksheetPhoto(
   file: File,
   mode: InferenceMode = InferenceMode.PREFER_ON_DEVICE,
-  cloudModel = "gemini-2.5-flash"
+  cloudModel?: string
 ): Promise<GradeResult> {
   const { ai } = getFirebaseServices();
+  const activeCloudModel = cloudModel || getCachedRuntimeConfig().cloudModel;
   const compactKey = sampleData.assignment.questions.map((q) => ({
     id: q.id,
     answer: q.correctAnswer,
@@ -128,7 +131,7 @@ export async function gradeWorksheetPhoto(
   ].join("\n");
 
   const model = getGenerativeModel(ai, {
-    model: cloudModel,
+    model: activeCloudModel,
     mode,
     generationConfig: {
       temperature: 0,
@@ -162,7 +165,7 @@ export async function gradeWorksheetPhoto(
     score,
     maxScore,
     engine,
-    modelUsed: engine === "on-device" ? "Gemini Nano" : cloudModel,
+    modelUsed: engine === "on-device" ? "Gemini Nano" : activeCloudModel,
     latencyMs,
     rawJson,
   };
@@ -174,13 +177,15 @@ export async function generateParentReportAndTranslate(
   score: number,
   maxScore: number,
   wrongAnswers: Array<{ id: string; skillCode: string; expected: string; got: string }>,
-  cloudModel = "gemini-2.5-flash"
-): Promise<{ report: ParentReportPayload; translatedText: string; latencyMs: number }> {
+  cloudModel?: string
+): Promise<{ report: ParentReportPayload; translatedText: string; latencyMs: number; modelUsed: string }> {
   const { ai } = getFirebaseServices();
+  const activeCloudModel = cloudModel || getCachedRuntimeConfig().cloudModel;
+  const maxWords = getCachedRuntimeConfig().reportMaxWords;
   const start = performance.now();
 
   const reportModel = getGenerativeModel(ai, {
-    model: cloudModel,
+    model: activeCloudModel,
     mode: InferenceMode.ONLY_IN_CLOUD,
     generationConfig: {
       temperature: 0.3,
@@ -191,7 +196,7 @@ export async function generateParentReportAndTranslate(
 
   const reportPrompt = [
     "You write a warm, clear, parent-friendly progress report for one student.",
-    "Use ONLY the provided student data and curriculum skills. Keep under 120 words.",
+    `Use ONLY the provided student data and curriculum skills. Keep under ${maxWords} words.`,
     `Student: ${studentFirstName}, Score: ${score}/${maxScore}`,
     `Skills: ${JSON.stringify(sampleData.assignment.skills)}`,
     `Mistakes: ${JSON.stringify(wrongAnswers)}`,
@@ -214,7 +219,7 @@ export async function generateParentReportAndTranslate(
   let translatedText = plainEnglish;
   if (targetLanguage.toLowerCase() !== "english") {
     const translateModel = getGenerativeModel(ai, {
-      model: cloudModel,
+      model: activeCloudModel,
       mode: InferenceMode.ONLY_IN_CLOUD,
     });
     const tr = await translateModel.generateContent(
@@ -227,5 +232,76 @@ export async function generateParentReportAndTranslate(
     report,
     translatedText,
     latencyMs: Math.round(performance.now() - start),
+    modelUsed: activeCloudModel,
+  };
+}
+
+function pcm16ToWavBase64(pcmBase64: string, sampleRate = 24000, channels = 1): string {
+  const bin = atob(pcmBase64);
+  const pcmLen = bin.length;
+  const buf = new ArrayBuffer(44 + pcmLen);
+  const view = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + pcmLen, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, pcmLen, true);
+  const out = new Uint8Array(buf, 44);
+  for (let i = 0; i < pcmLen; i++) out[i] = bin.charCodeAt(i);
+  let raw = "";
+  const all = new Uint8Array(buf);
+  for (let i = 0; i < all.length; i++) raw += String.fromCharCode(all[i]);
+  return btoa(raw);
+}
+
+export async function synthesizeVoiceNote(
+  text: string,
+  language: string,
+  ttsModel?: string
+): Promise<{ audioDataUrl: string; byteLength: number; latencyMs: number; modelUsed: string }> {
+  const { ai } = getFirebaseServices();
+  const activeTtsModel = ttsModel || getCachedRuntimeConfig().ttsModel;
+  const start = performance.now();
+
+  const model = getGenerativeModel(ai, {
+    model: activeTtsModel,
+    mode: InferenceMode.ONLY_IN_CLOUD,
+    generationConfig: {
+      responseModalities: [ResponseModality.AUDIO],
+    },
+  });
+
+  const res = await model.generateContent(
+    `Read this short parent school report aloud warmly and clearly in ${language}:\n\n${text}`
+  );
+  const parts = res.response.candidates?.[0]?.content?.parts ?? [];
+  const audioPart = parts.find(
+    (p): p is InlineDataPart => "inlineData" in p && Boolean(p.inlineData?.data)
+  );
+  if (!audioPart) {
+    throw new Error(`No audio returned by ${activeTtsModel}`);
+  }
+
+  const mime = audioPart.inlineData.mimeType || "audio/L16;rate=24000";
+  const isRawPcm = mime.toLowerCase().includes("l16") || mime.toLowerCase().includes("pcm");
+  const finalBase64 = isRawPcm ? pcm16ToWavBase64(audioPart.inlineData.data) : audioPart.inlineData.data;
+  const finalMime = isRawPcm ? "audio/wav" : mime;
+
+  return {
+    audioDataUrl: `data:${finalMime};base64,${finalBase64}`,
+    byteLength: Math.floor((finalBase64.length * 3) / 4),
+    latencyMs: Math.round(performance.now() - start),
+    modelUsed: activeTtsModel,
   };
 }

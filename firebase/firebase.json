@@ -2,8 +2,8 @@
   "firestore": {
     "rules": "firestore.rules"
   },
-  "storage": {
-    "rules": "storage.rules"
+  "remoteconfig": {
+    "template": "remoteconfig.template.json"
   },
   "hosting": {
     "public": "../web/dist",

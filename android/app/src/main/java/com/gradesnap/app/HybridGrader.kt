@@ -45,7 +45,7 @@ data class GradeResult(
 data class KeyItem(val id: String, val answer: String, val points: Int = 1)
 
 class HybridGrader(
-    private val cloudModelName: String = "gemini-2.5-flash"
+    private val cloudModelName: String = "gemini-3.8-flash"
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 

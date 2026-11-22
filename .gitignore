@@ -11,6 +11,8 @@ android/local.properties
 web/node_modules/
 web/dist/
 web/.vite/
+web/tsconfig.tsbuildinfo
+web/*.tsbuildinfo
 npm-debug.log*
 
 # Android / Gradle

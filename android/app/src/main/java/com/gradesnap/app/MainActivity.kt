@@ -23,7 +23,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.google.firebase.Firebase
+import com.google.firebase.remoteconfig.remoteConfig
+import com.google.firebase.remoteconfig.remoteConfigSettings
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,7 +44,8 @@ class MainActivity : ComponentActivity() {
 fun SpikeScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val grader = remember { HybridGrader() }
+    var cloudModel by remember { mutableStateOf("gemini-3.8-flash") }
+    val grader = remember(cloudModel) { HybridGrader(cloudModelName = cloudModel) }
 
     var nanoStatus by remember { mutableStateOf("Checking...") }
     var busy by remember { mutableStateOf(false) }
@@ -48,6 +53,14 @@ fun SpikeScreen() {
     var result by remember { mutableStateOf<GradeResult?>(null) }
 
     LaunchedEffect(Unit) {
+        runCatching {
+            val rc = Firebase.remoteConfig
+            rc.setConfigSettingsAsync(remoteConfigSettings { minimumFetchIntervalInSeconds = 10 }).await()
+            rc.setDefaultsAsync(mapOf("cloud_model" to "gemini-3.8-flash")).await()
+            rc.fetchAndActivate().await()
+            val fetched = rc.getString("cloud_model")
+            if (fetched.isNotBlank()) cloudModel = fetched
+        }
         nanoStatus = runCatching { grader.checkOnDeviceStatus() }
             .getOrElse { "Error: ${it.message}" }
     }
