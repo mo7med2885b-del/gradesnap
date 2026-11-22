@@ -1,0 +1,32 @@
+{
+  "parameters": {
+    "grading_inference_mode": {
+      "defaultValue": { "value": "PREFER_ON_DEVICE" },
+      "description": "Hybrid mode for worksheet grading: PREFER_ON_DEVICE | ONLY_IN_CLOUD | ONLY_ON_DEVICE"
+    },
+    "cloud_model": {
+      "defaultValue": { "value": "gemini-2.5-flash" },
+      "description": "Cloud Gemini model for fallback grading, parent reports, translation, and class summaries"
+    },
+    "tts_model": {
+      "defaultValue": { "value": "gemini-3.8-flash-tts" },
+      "description": "Cloud Gemini TTS model for parent voice notes (replaces deprecated gemini-3.1-flash-tts-preview)"
+    },
+    "daily_cloud_grading_cap": {
+      "defaultValue": { "value": "30" },
+      "description": "Free daily cloud grading cap per teacher on non-Nano devices"
+    },
+    "low_confidence_threshold": {
+      "defaultValue": { "value": "medium" },
+      "description": "Highlight answers at or below this confidence level on the review screen"
+    },
+    "report_max_words": {
+      "defaultValue": { "value": "120" },
+      "description": "Maximum words for per-child parent report"
+    },
+    "prompt_version": {
+      "defaultValue": { "value": "v1" },
+      "description": "Active shared prompt version"
+    }
+  }
+}

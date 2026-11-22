@@ -1,0 +1,42 @@
+{
+  "classInfo": {
+    "name": "Grade 5 Maths — Room 3",
+    "grade": "Grade 5",
+    "subject": "Mathematics",
+    "defaultParentLanguage": "English"
+  },
+  "students": [
+    { "id": "s01", "firstName": "Amina", "lastName": "Hassan", "parentLanguage": "Arabic" },
+    { "id": "s02", "firstName": "Mateo", "lastName": "Rivera", "parentLanguage": "Spanish" },
+    { "id": "s03", "firstName": "Chloé", "lastName": "Dubois", "parentLanguage": "French" },
+    { "id": "s04", "firstName": "Juma", "lastName": "Ochieng", "parentLanguage": "Swahili" },
+    { "id": "s05", "firstName": "Priya", "lastName": "Nair", "parentLanguage": "Hindi" },
+    { "id": "s06", "firstName": "Omar", "lastName": "Kamel", "parentLanguage": "Arabic" },
+    { "id": "s07", "firstName": "Sofia", "lastName": "Morales", "parentLanguage": "Spanish" },
+    { "id": "s08", "firstName": "Liam", "lastName": "Carter", "parentLanguage": "English" },
+    { "id": "s09", "firstName": "Nadia", "lastName": "Bennani", "parentLanguage": "French" },
+    { "id": "s10", "firstName": "Zainab", "lastName": "Mwangi", "parentLanguage": "Swahili" }
+  ],
+  "assignment": {
+    "id": "a01-fractions-mult",
+    "title": "Quiz 1: Multiplication, Division & Fractions",
+    "skills": {
+      "M5.MUL": "Multiply 2-digit numbers by 1-digit numbers",
+      "M5.DIV": "Divide 2- and 3-digit numbers with no remainder",
+      "M5.FRC": "Add and simplify fractions with like or related denominators",
+      "M5.DEC": "Add and subtract decimals to tenths"
+    },
+    "questions": [
+      { "id": "1", "prompt": "7 × 8 =", "correctAnswer": "56", "points": 1, "skillCode": "M5.MUL" },
+      { "id": "2", "prompt": "14 × 3 =", "correctAnswer": "42", "points": 1, "skillCode": "M5.MUL" },
+      { "id": "3", "prompt": "25 × 4 =", "correctAnswer": "100", "points": 1, "skillCode": "M5.MUL" },
+      { "id": "4", "prompt": "72 ÷ 9 =", "correctAnswer": "8", "points": 1, "skillCode": "M5.DIV" },
+      { "id": "5", "prompt": "96 ÷ 6 =", "correctAnswer": "16", "points": 1, "skillCode": "M5.DIV" },
+      { "id": "6", "prompt": "1/4 + 2/4 =", "correctAnswer": "3/4", "points": 1, "skillCode": "M5.FRC" },
+      { "id": "7", "prompt": "1/2 + 1/4 =", "correctAnswer": "3/4", "points": 1, "skillCode": "M5.FRC" },
+      { "id": "8", "prompt": "5/6 - 2/6 =", "correctAnswer": "1/2", "points": 1, "skillCode": "M5.FRC" },
+      { "id": "9", "prompt": "2.4 + 1.5 =", "correctAnswer": "3.9", "points": 1, "skillCode": "M5.DEC" },
+      { "id": "10", "prompt": "5.8 - 2.3 =", "correctAnswer": "3.5", "points": 1, "skillCode": "M5.DEC" }
+    ]
+  }
+}

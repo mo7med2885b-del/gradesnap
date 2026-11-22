@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ClassSummary",
+  "type": "object",
+  "required": ["commonMistakes", "reteachSkills", "studentsNeedingHelp"],
+  "properties": {
+    "commonMistakes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["questionId", "pattern", "count"],
+        "properties": {
+          "questionId": { "type": "string" },
+          "pattern": { "type": "string" },
+          "count": { "type": "integer" }
+        }
+      }
+    },
+    "reteachSkills": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "studentsNeedingHelp": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

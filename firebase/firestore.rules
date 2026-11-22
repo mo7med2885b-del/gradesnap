@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    match /teachers/{uid} {
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    match /classes/{classId} {
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow read, update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      match /{subcollection=**} {
+        allow read, write: if isSignedIn() &&
+          get(/databases/$(database)/documents/classes/$(classId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // Parent report share links: readable by exact token only, never listable.
+    match /sharedReports/{token} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update, delete: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+    }
+
+    match /usage/{uid}/days/{day} {
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
+    }
+  }
+}

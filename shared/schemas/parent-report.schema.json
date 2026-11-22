@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ParentReport",
+  "type": "object",
+  "required": ["summary", "strengths", "toPractice", "progressNote"],
+  "properties": {
+    "summary": { "type": "string" },
+    "strengths": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "toPractice": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["skill", "tip"],
+        "properties": {
+          "skill": { "type": "string" },
+          "tip": { "type": "string" }
+        }
+      }
+    },
+    "progressNote": { "type": "string" }
+  }
+}

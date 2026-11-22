@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GradePageResult",
+  "type": "object",
+  "required": ["studentName", "answers"],
+  "properties": {
+    "studentName": {
+      "type": "string",
+      "description": "Student name written at the top of the worksheet, or empty string if unreadable."
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "studentAnswer", "correct", "confidence"],
+        "properties": {
+          "id": { "type": "string" },
+          "studentAnswer": { "type": "string" },
+          "correct": { "type": "boolean" },
+          "confidence": {
+            "type": "string",
+            "enum": ["high", "medium", "low"]
+          }
+        }
+      }
+    }
+  }
+}

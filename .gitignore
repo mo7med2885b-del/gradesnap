@@ -1,0 +1,32 @@
+# Secrets & Firebase local config (never commit)
+.env
+.env.local
+.env.*.local
+*.secret
+*debug-token*
+android/app/google-services.json
+android/local.properties
+
+# Node / Web
+web/node_modules/
+web/dist/
+web/.vite/
+npm-debug.log*
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/*.iml
+android/captures/
+android/.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
