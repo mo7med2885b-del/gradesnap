@@ -108,6 +108,8 @@ export async function checkChromeNanoStatus(): Promise<string> {
   }
 }
 
+import gradeJsonSchema from "../../shared/schemas/grade-page.schema.json";
+
 export async function gradeWorksheetPhoto(
   file: File,
   mode: InferenceMode = InferenceMode.PREFER_ON_DEVICE,
@@ -131,13 +133,23 @@ export async function gradeWorksheetPhoto(
   ].join("\n");
 
   const model = getGenerativeModel(ai, {
-    model: activeCloudModel,
     mode,
-    generationConfig: {
-      temperature: 0,
-      maxOutputTokens: 256,
-      responseMimeType: "application/json",
-      responseSchema: gradeSchema,
+    inCloudParams: {
+      model: activeCloudModel,
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: 256,
+        responseMimeType: "application/json",
+        responseSchema: gradeSchema,
+      },
+    },
+    onDeviceParams: {
+      createOptions: {
+        expectedInputs: [{ type: "image" }, { type: "text" }],
+      },
+      promptOptions: {
+        responseConstraint: gradeJsonSchema as Record<string, unknown>,
+      },
     },
   });
 
@@ -185,12 +197,14 @@ export async function generateParentReportAndTranslate(
   const start = performance.now();
 
   const reportModel = getGenerativeModel(ai, {
-    model: activeCloudModel,
     mode: InferenceMode.ONLY_IN_CLOUD,
-    generationConfig: {
-      temperature: 0.3,
-      responseMimeType: "application/json",
-      responseSchema: parentReportSchema,
+    inCloudParams: {
+      model: activeCloudModel,
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: "application/json",
+        responseSchema: parentReportSchema,
+      },
     },
   });
 
@@ -219,8 +233,8 @@ export async function generateParentReportAndTranslate(
   let translatedText = plainEnglish;
   if (targetLanguage.toLowerCase() !== "english") {
     const translateModel = getGenerativeModel(ai, {
-      model: activeCloudModel,
       mode: InferenceMode.ONLY_IN_CLOUD,
+      inCloudParams: { model: activeCloudModel },
     });
     const tr = await translateModel.generateContent(
       `Translate this short parent school report into natural, warm, everyday ${targetLanguage}. Output ONLY the translation:\n\n${plainEnglish}`
@@ -275,10 +289,12 @@ export async function synthesizeVoiceNote(
   const start = performance.now();
 
   const model = getGenerativeModel(ai, {
-    model: activeTtsModel,
     mode: InferenceMode.ONLY_IN_CLOUD,
-    generationConfig: {
-      responseModalities: [ResponseModality.AUDIO],
+    inCloudParams: {
+      model: activeTtsModel,
+      generationConfig: {
+        responseModalities: [ResponseModality.AUDIO],
+      },
     },
   });
 
