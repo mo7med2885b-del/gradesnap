@@ -1,12 +1,12 @@
 {
   "firestore": {
-    "rules": "firestore.rules"
+    "rules": "firebase/firestore.rules"
   },
   "remoteconfig": {
-    "template": "remoteconfig.template.json"
+    "template": "firebase/remoteconfig.template.json"
   },
   "hosting": {
-    "public": "../web/dist",
+    "public": "web/dist",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [
       {
