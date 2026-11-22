@@ -1,6 +1,7 @@
 import {
   getGenerativeModel,
   InferenceMode,
+  InferenceSource,
   Schema,
   type GenerateContentResult,
 } from "firebase/ai";
@@ -71,8 +72,7 @@ const parentReportSchema = Schema.object({
 });
 
 function detectInferenceSource(result: GenerateContentResult): "on-device" | "cloud" {
-  const resp = result.response as unknown as { inferenceSource?: string };
-  return resp.inferenceSource === "on_device" || resp.inferenceSource === "ON_DEVICE"
+  return result.response.inferenceSource === InferenceSource.ON_DEVICE
     ? "on-device"
     : "cloud";
 }
@@ -142,7 +142,7 @@ export async function gradeWorksheetPhoto(
   const start = performance.now();
   const result = await model.generateContent([
     prompt,
-    { inlineData: { mimeType: file.type || "image/jpeg", data: base64 } },
+    { type: "inlineData", inlineData: { mimeType: file.type || "image/jpeg", data: base64 } },
   ]);
   const latencyMs = Math.round(performance.now() - start);
   const rawJson = result.response.text();
