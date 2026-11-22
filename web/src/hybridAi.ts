@@ -167,7 +167,7 @@ export async function gradeWorksheetPhoto(
       model: activeCloudModel,
       generationConfig: {
         temperature: 0,
-        maxOutputTokens: 256,
+        maxOutputTokens: 1024,
         responseMimeType: "application/json",
         responseSchema: gradeSchema,
       },

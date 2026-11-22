@@ -79,7 +79,7 @@ class HybridGrader(
         modelName = cloudModelName,
         generationConfig = generationConfig {
             temperature = 0.0f
-            maxOutputTokens = 256
+            maxOutputTokens = 512
             responseMimeType = "application/json"
             responseSchema = this@HybridGrader.responseSchema
         },
