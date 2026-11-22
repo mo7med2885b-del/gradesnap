@@ -40,7 +40,7 @@ dependencies {
     // Firebase BoM (manages compatible Firebase AI Logic + On-Device + App Check + Firestore + Auth)
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-ai")
-    implementation("com.google.firebase:firebase-ai-ondevice")
+    implementation("com.google.firebase:firebase-ai-ondevice:16.0.0-beta08")
     implementation("com.google.firebase:firebase-appcheck-playintegrity")
     debugImplementation("com.google.firebase:firebase-appcheck-debug")
     implementation("com.google.firebase:firebase-firestore")
