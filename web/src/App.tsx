@@ -11,12 +11,15 @@ import {
   Cpu,
   Download,
   FileCheck2,
+  FileText,
   GraduationCap,
   Languages,
   LayoutDashboard,
   Loader2,
+  Plus,
   ShieldCheck,
   Sparkles,
+  Trash2,
   TrendingUp,
   Upload,
   Users,
@@ -34,8 +37,11 @@ import {
   checkChromeNanoStatus,
   downloadChromeNano,
   generateParentReportAndTranslate,
+  gradeEssayOrOpenEndedPhoto,
   gradeWorksheetPhoto,
   synthesizeVoiceNote,
+  type AnswerKeyQuestion,
+  type EssayGradeResult,
   type GradeResult,
 } from "./hybridAi";
 import sampleData from "../../shared/sample-class/sample-assignment.json";
@@ -93,9 +99,14 @@ export default function App() {
   const [downloadingNano, setDownloadingNano] = useState(false);
 
   const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfig | null>(null);
+  const [gradeKind, setGradeKind] = useState<"quiz" | "essay">("quiz");
+  const [answerKey, setAnswerKey] = useState<AnswerKeyQuestion[]>(sampleData.assignment.questions);
+  const [showKeyEditor, setShowKeyEditor] = useState(false);
+  const [essayRubric, setEssayRubric] = useState("");
   const [mode, setMode] = useState<InferenceMode>(InferenceMode.PREFER_ON_DEVICE);
   const [grading, setGrading] = useState(false);
   const [gradeResult, setGradeResult] = useState<GradeResult | null>(null);
+  const [essayResult, setEssayResult] = useState<EssayGradeResult | null>(null);
   const [onDeviceCount, setOnDeviceCount] = useState(0);
   const [cloudCount, setCloudCount] = useState(0);
   const [reportsCount, setReportsCount] = useState(0);
@@ -178,46 +189,75 @@ export default function App() {
     setGrading(true);
     setError(null);
     setGradeResult(null);
+    setEssayResult(null);
     try {
       await ensureGuestAuth();
-      const res = await gradeWorksheetPhoto(file, mode);
-      setGradeResult(res);
-      if (res.engine === "on-device") setOnDeviceCount((c) => c + 1);
-      else setCloudCount((c) => c + 1);
+      if (gradeKind === "essay") {
+        const res = await gradeEssayOrOpenEndedPhoto(file, essayRubric);
+        setEssayResult(res);
+        setCloudCount((c) => c + 1);
+        const matched =
+          students.find(
+            (s) => res.studentName && res.studentName.toLowerCase().includes(s.firstName.toLowerCase())
+          ) ?? selectedStudent;
+        const pct = Math.round((res.score / res.maxScore) * 100);
+        setStudents((prev) =>
+          prev.map((s) =>
+            s.id === matched.id
+              ? {
+                  ...s,
+                  lastEngine: "cloud",
+                  recentMistakes: res.improvements.map((imp, idx) => ({
+                    id: `E${idx + 1}`,
+                    skillCode: res.detectedTopic.slice(0, 12) || "ESSAY",
+                    expected: imp,
+                    got: "Needs revision",
+                  })),
+                  quizHistory: [...s.quizHistory.slice(-3), { label: "Essay", pct }],
+                }
+              : s
+          )
+        );
+        setSelectedStudentId(matched.id);
+      } else {
+        const res = await gradeWorksheetPhoto(file, mode, answerKey);
+        setGradeResult(res);
+        if (res.engine === "on-device") setOnDeviceCount((c) => c + 1);
+        else setCloudCount((c) => c + 1);
 
-      // Update matched or selected student's live profile graph
-      const matched =
-        students.find(
-          (s) =>
-            res.payload.studentName &&
-            res.payload.studentName.toLowerCase().includes(s.firstName.toLowerCase())
-        ) ?? selectedStudent;
-      const pct = Math.round((res.score / Math.max(1, res.maxScore)) * 100);
-      const wrong = res.payload.answers
-        .filter((a) => !a.correct)
-        .map((a) => {
-          const q = sampleData.assignment.questions.find((item) => item.id === a.id);
-          return {
-            id: a.id,
-            skillCode: q?.skillCode || "M5.GEN",
-            expected: q?.correctAnswer || "",
-            got: a.studentAnswer,
-          };
-        });
+        const matched =
+          students.find(
+            (s) =>
+              res.payload.studentName &&
+              res.payload.studentName.toLowerCase().includes(s.firstName.toLowerCase())
+          ) ?? selectedStudent;
+        const pct = Math.round((res.score / Math.max(1, res.maxScore)) * 100);
+        const wrong = res.payload.answers
+          .filter((a) => !a.correct)
+          .map((a) => {
+            const q = answerKey.find((item) => item.id === a.id);
+            return {
+              id: a.id,
+              skillCode: q?.skillCode || "GEN",
+              expected: q?.correctAnswer || "",
+              got: a.studentAnswer,
+            };
+          });
 
-      setStudents((prev) =>
-        prev.map((s) =>
-          s.id === matched.id
-            ? {
-                ...s,
-                lastEngine: res.engine,
-                recentMistakes: wrong,
-                quizHistory: [...s.quizHistory.slice(-3), { label: "Now", pct }],
-              }
-            : s
-        )
-      );
-      setSelectedStudentId(matched.id);
+        setStudents((prev) =>
+          prev.map((s) =>
+            s.id === matched.id
+              ? {
+                  ...s,
+                  lastEngine: res.engine,
+                  recentMistakes: wrong,
+                  quizHistory: [...s.quizHistory.slice(-3), { label: "Now", pct }],
+                }
+              : s
+          )
+        );
+        setSelectedStudentId(matched.id);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -582,9 +622,28 @@ export default function App() {
           <section className="card">
             <div className="card-header">
               <div className="card-title-row">
-                <FileCheck2 size={18} color="#c2652a" />
-                <h2 className="card-title">Hybrid Worksheet Grading</h2>
+                {gradeKind === "quiz" ? <FileCheck2 size={18} color="#c2652a" /> : <FileText size={18} color="#5b5ea6" />}
+                <h2 className="card-title">Hybrid Worksheet &amp; Essay Grading</h2>
               </div>
+              <div className="controls">
+                <div className="nav-pills">
+                  <button
+                    className={`nav-pill ${gradeKind === "quiz" ? "active" : ""}`}
+                    onClick={() => setGradeKind("quiz")}
+                  >
+                    <Cpu size={14} /> Quiz / Short-Answer (On-Device First)
+                  </button>
+                  <button
+                    className={`nav-pill ${gradeKind === "essay" ? "active" : ""}`}
+                    onClick={() => setGradeKind("essay")}
+                  >
+                    <Cloud size={14} /> Essay / Open-Ended (Cloud Escalation)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="controls" style={{ justifyContent: "space-between" }}>
               <div className="controls">
                 <select
                   className="select"
@@ -598,15 +657,96 @@ export default function App() {
                     <option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>
                   ))}
                 </select>
-                <select className="select" value={mode} onChange={(e) => setMode(e.target.value as InferenceMode)}>
-                  <option value={InferenceMode.PREFER_ON_DEVICE}>Prefer On-Device (Hybrid)</option>
-                  <option value={InferenceMode.ONLY_IN_CLOUD}>Cloud Only (Fallback)</option>
-                </select>
+                {gradeKind === "quiz" && (
+                  <>
+                    <select className="select" value={mode} onChange={(e) => setMode(e.target.value as InferenceMode)}>
+                      <option value={InferenceMode.PREFER_ON_DEVICE}>Prefer On-Device (Hybrid)</option>
+                      <option value={InferenceMode.ONLY_IN_CLOUD}>Cloud Only (Fallback)</option>
+                    </select>
+                    <button className="btn btn-secondary" onClick={() => setShowKeyEditor((v) => !v)}>
+                      {showKeyEditor ? "Hide Answer Key" : `Edit Answer Key (${answerKey.length})`}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
-            <p className="card-desc">
-              Runs locally via Gemini Nano when downloaded, or falls back to Cloud Gemini ({runtimeCfg?.cloudModel ?? "gemini-3.5-flash-lite"}). Scores are computed in code and synced to the student&apos;s graph.
-            </p>
+
+            {gradeKind === "quiz" && showKeyEditor && (
+              <div style={{ background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 14, padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
+                <div className="card-header">
+                  <strong style={{ fontSize: 13.5 }}>Dynamic Answer Key (edit any question or add your own)</strong>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() =>
+                      setAnswerKey((prev) => [
+                        ...prev,
+                        { id: String(prev.length + 1), prompt: "", correctAnswer: "", points: 1, skillCode: "CUSTOM" },
+                      ])
+                    }
+                  >
+                    <Plus size={14} /> Add Question
+                  </button>
+                </div>
+                {answerKey.map((q, idx) => (
+                  <div key={q.id + "-" + idx} style={{ display: "grid", gridTemplateColumns: "54px 1fr 140px 100px 36px", gap: 8, alignItems: "center" }}>
+                    <input
+                      className="select"
+                      style={{ borderRadius: 10, padding: "0 8px" }}
+                      value={q.id}
+                      onChange={(e) =>
+                        setAnswerKey((prev) => prev.map((item, i) => (i === idx ? { ...item, id: e.target.value } : item)))
+                      }
+                      placeholder="ID"
+                    />
+                    <input
+                      className="select"
+                      style={{ borderRadius: 10 }}
+                      value={q.prompt}
+                      onChange={(e) =>
+                        setAnswerKey((prev) => prev.map((item, i) => (i === idx ? { ...item, prompt: e.target.value } : item)))
+                      }
+                      placeholder="Question prompt"
+                    />
+                    <input
+                      className="select"
+                      style={{ borderRadius: 10 }}
+                      value={q.correctAnswer}
+                      onChange={(e) =>
+                        setAnswerKey((prev) => prev.map((item, i) => (i === idx ? { ...item, correctAnswer: e.target.value } : item)))
+                      }
+                      placeholder="Answer"
+                    />
+                    <input
+                      className="select"
+                      style={{ borderRadius: 10 }}
+                      value={q.skillCode}
+                      onChange={(e) =>
+                        setAnswerKey((prev) => prev.map((item, i) => (i === idx ? { ...item, skillCode: e.target.value } : item)))
+                      }
+                      placeholder="Skill"
+                    />
+                    <button
+                      className="btn btn-secondary"
+                      style={{ padding: 0, width: 36, height: 36 }}
+                      onClick={() => setAnswerKey((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="Remove question"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {gradeKind === "essay" && (
+              <input
+                className="select"
+                style={{ width: "100%", borderRadius: 12, height: 42 }}
+                value={essayRubric}
+                onChange={(e) => setEssayRubric(e.target.value)}
+                placeholder="Optional topic or rubric (e.g., Grade 5 essay on the water cycle — check facts, structure, and spelling). Leave blank to auto-detect."
+              />
+            )}
 
             <input
               ref={fileInputRef}
@@ -622,16 +762,66 @@ export default function App() {
               {grading ? (
                 <>
                   <Loader2 size={26} className="spin" color="#c2652a" />
-                  <strong>Grading worksheet...</strong>
+                  <strong>{gradeKind === "essay" ? "Analyzing open-ended work in Cloud..." : "Grading worksheet..."}</strong>
                 </>
               ) : (
                 <>
                   <Upload size={26} color="#c2652a" />
-                  <strong>Click to upload handwritten worksheet photo</strong>
-                  <span className="card-desc">Auto-resized to 1024px JPEG · 10-question answer key loaded</span>
+                  <strong>
+                    {gradeKind === "essay"
+                      ? "Upload any handwritten essay, paragraph, or open-ended page"
+                      : `Upload handwritten worksheet photo (${answerKey.length}-question dynamic key)`}
+                  </strong>
+                  <span className="card-desc">
+                    {gradeKind === "essay"
+                      ? `Cloud Escalation (${runtimeCfg?.cloudModel ?? "gemini-3.5-flash-lite"}) · Full feedback + grammar fixes + live student graph update`
+                      : "On-Device Gemini Nano first ($0, private) · Automatic Cloud fallback on non-Nano devices"}
+                  </span>
                 </>
               )}
             </div>
+
+            {essayResult && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div className="controls" style={{ justifyContent: "space-between" }}>
+                  <span className="pill pill-cloud">
+                    <Cloud size={14} /> Cloud Escalation · {essayResult.modelUsed} · {essayResult.latencyMs} ms
+                  </span>
+                  <strong>
+                    {essayResult.studentName || selectedStudent.firstName} · {essayResult.detectedTopic} · {essayResult.score}/{essayResult.maxScore}
+                  </strong>
+                </div>
+                <div className="report-box">{essayResult.summary}</div>
+                <div className="grid-2">
+                  <div className="stat-card indigo" style={{ gap: 6 }}>
+                    <strong style={{ fontSize: 13.5 }}>Strengths</strong>
+                    {essayResult.strengths.map((s, i) => (
+                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                        <CheckCircle2 size={14} color="#059669" /> {s}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="stat-card peach" style={{ gap: 6 }}>
+                    <strong style={{ fontSize: 13.5 }}>Areas to Improve</strong>
+                    {essayResult.improvements.map((s, i) => (
+                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                        <AlertTriangle size={14} color="#9a3412" /> {s}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {essayResult.grammarFixes.length > 0 && (
+                  <div className="answers-list">
+                    {essayResult.grammarFixes.map((g, i) => (
+                      <div key={i} className="answer-row">
+                        <span><strong>Original:</strong> {g.original}</span>
+                        <span style={{ color: "#065f46", fontWeight: 600 }}>Suggestion: {g.suggestion}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {gradeResult && (
               <>

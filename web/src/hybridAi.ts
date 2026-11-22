@@ -32,6 +32,28 @@ export interface GradeResult {
   rawJson: string;
 }
 
+export interface AnswerKeyQuestion {
+  id: string;
+  prompt: string;
+  correctAnswer: string;
+  points: number;
+  skillCode: string;
+}
+
+export interface EssayGradeResult {
+  studentName: string;
+  detectedTopic: string;
+  score: number;
+  maxScore: number;
+  summary: string;
+  strengths: string[];
+  improvements: string[];
+  grammarFixes: Array<{ original: string; suggestion: string }>;
+  engine: "cloud";
+  modelUsed: string;
+  latencyMs: number;
+}
+
 export interface ParentReportPayload {
   summary: string;
   strengths: string[];
@@ -142,11 +164,13 @@ import gradeJsonSchema from "../../shared/schemas/grade-page.schema.json";
 export async function gradeWorksheetPhoto(
   file: File,
   mode: InferenceMode = InferenceMode.PREFER_ON_DEVICE,
+  customKey?: AnswerKeyQuestion[],
   cloudModel?: string
 ): Promise<GradeResult> {
   const { ai } = getFirebaseServices();
   const activeCloudModel = cloudModel || getCachedRuntimeConfig().cloudModel;
-  const compactKey = sampleData.assignment.questions.map((q) => ({
+  const activeQuestions = customKey && customKey.length > 0 ? customKey : sampleData.assignment.questions;
+  const compactKey = activeQuestions.map((q) => ({
     id: q.id,
     answer: q.correctAnswer,
     points: q.points,
@@ -209,6 +233,77 @@ export async function gradeWorksheetPhoto(
     modelUsed: engine === "on-device" ? "Gemini Nano" : activeCloudModel,
     latencyMs,
     rawJson,
+  };
+}
+
+const essayGradeSchema = Schema.object({
+  properties: {
+    studentName: Schema.string(),
+    detectedTopic: Schema.string(),
+    score: Schema.integer(),
+    summary: Schema.string(),
+    strengths: Schema.array({ items: Schema.string() }),
+    improvements: Schema.array({ items: Schema.string() }),
+    grammarFixes: Schema.array({
+      items: Schema.object({
+        properties: {
+          original: Schema.string(),
+          suggestion: Schema.string(),
+        },
+      }),
+    }),
+  },
+});
+
+export async function gradeEssayOrOpenEndedPhoto(
+  file: File,
+  rubricHint: string,
+  cloudModel?: string
+): Promise<EssayGradeResult> {
+  const { ai } = getFirebaseServices();
+  const activeCloudModel = cloudModel || getCachedRuntimeConfig().cloudModel;
+
+  const model = getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_IN_CLOUD,
+    inCloudParams: {
+      model: activeCloudModel,
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: 1024,
+        responseMimeType: "application/json",
+        responseSchema: essayGradeSchema,
+      },
+    },
+  });
+
+  const prompt = [
+    "You are a supportive K-12 teacher grading an open-ended student worksheet, paragraph, or essay photo.",
+    "Read the student's actual writing from the image carefully. Do NOT invent content that is not in the photo.",
+    rubricHint.trim()
+      ? `Teacher rubric / topic focus: ${rubricHint.trim()}`
+      : "Auto-detect the topic and grade fairly out of 10 on clarity, accuracy, and language.",
+    "Return score as an integer from 0 to 10, a 2-sentence summary, 2 strengths, 2 concrete improvements, and up to 3 grammar/spelling fixes.",
+  ].join("\n");
+
+  const resized = await resizeImageToBase64(file, 1024);
+  const start = performance.now();
+  const result = await model.generateContent([
+    prompt,
+    { type: "inlineData", inlineData: { mimeType: resized.mimeType, data: resized.data } },
+  ]);
+  const latencyMs = Math.round(performance.now() - start);
+  const parsed = JSON.parse(result.response.text()) as Omit<
+    EssayGradeResult,
+    "maxScore" | "engine" | "modelUsed" | "latencyMs"
+  >;
+
+  return {
+    ...parsed,
+    score: Math.max(0, Math.min(10, Math.round(parsed.score || 0))),
+    maxScore: 10,
+    engine: "cloud",
+    modelUsed: activeCloudModel,
+    latencyMs,
   };
 }
 
