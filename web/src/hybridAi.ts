@@ -91,21 +91,46 @@ async function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export async function checkChromeNanoStatus(): Promise<string> {
+export async function checkChromeNanoStatus(): Promise<{ state: string; label: string }> {
   const win = window as unknown as {
     LanguageModel?: { availability?: (opts?: unknown) => Promise<string> };
   };
   if (!win.LanguageModel?.availability) {
-    return "Not detected in this browser (will use automatic Cloud Fallback)";
+    return { state: "unavailable", label: "Chrome Nano unavailable (Cloud Fallback)" };
   }
   try {
     const status = await win.LanguageModel.availability({
       expectedInputs: [{ type: "image" }, { type: "text" }],
     });
-    return `Chrome Prompt API (multimodal): ${status}`;
+    return { state: status, label: `Chrome Nano (multimodal): ${status}` };
   } catch (err) {
-    return `Chrome Prompt API check error: ${String(err)}`;
+    return { state: "error", label: `Chrome Nano check error: ${String(err)}` };
   }
+}
+
+export async function downloadChromeNano(onProgress?: (pct: number) => void): Promise<string> {
+  const win = window as unknown as {
+    LanguageModel?: {
+      create?: (opts?: {
+        expectedInputs?: Array<{ type: string }>;
+        monitor?: (m: EventTarget) => void;
+      }) => Promise<{ destroy?: () => void }>;
+    };
+  };
+  if (!win.LanguageModel?.create) {
+    throw new Error("Chrome Prompt API is not available in this browser.");
+  }
+  const session = await win.LanguageModel.create({
+    expectedInputs: [{ type: "image" }, { type: "text" }],
+    monitor(m) {
+      m.addEventListener("downloadprogress", (e: Event) => {
+        const loaded = (e as unknown as { loaded?: number }).loaded ?? 0;
+        onProgress?.(Math.round(loaded * 100));
+      });
+    },
+  });
+  session.destroy?.();
+  return "Chrome Nano (multimodal): available";
 }
 
 import gradeJsonSchema from "../../shared/schemas/grade-page.schema.json";
