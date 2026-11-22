@@ -444,7 +444,7 @@ export default function App() {
                 </div>
                 <div className="seg-bar">
                   {classStats.skillAvgs.map((sk, i) => {
-                    const colors = ["#d97736", "#5b5ea6", "#2563eb", "#7c3aed"];
+                    const colors = ["#0d7a5f", "#1f5685", "#111827", "#3b7a9e"];
                     return (
                       <div
                         key={sk.code}
@@ -457,7 +457,7 @@ export default function App() {
                   })}
                 </div>
                 {classStats.skillAvgs.map((sk, i) => {
-                  const colors = ["#d97736", "#5b5ea6", "#2563eb", "#7c3aed"];
+                  const colors = ["#0d7a5f", "#1f5685", "#111827", "#3b7a9e"];
                   return (
                     <div key={sk.code} className="skill-row">
                       <div className="skill-top">

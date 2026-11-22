@@ -40,16 +40,16 @@ import com.google.firebase.remoteconfig.remoteConfigSettings
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-private val RoyalBlue = Color(0xFF2F5BFF)
-private val SoftBlue = Color(0xFFA9BEFF)
-private val GlassWhite = Color(0xD9FFFFFF)
-private val GlassBorder = Color(0x99FFFFFF)
-private val InkDark = Color(0xFF0F172A)
-private val InkMuted = Color(0xFF475569)
-private val LocalGreenBg = Color(0xFFE6F9F0)
-private val LocalGreenText = Color(0xFF047857)
-private val WarnBg = Color(0xFFFFF4E5)
-private val WarnText = Color(0xFF9A3412)
+private val RoyalBlue = Color(0xFF1F5685)
+private val EmeraldTeal = Color(0xFF0D7A5F)
+private val GlassWhite = Color(0xEBFFFFFF)
+private val GlassBorder = Color(0xFFE4EAF2)
+private val InkDark = Color(0xFF111827)
+private val InkMuted = Color(0xFF5B6778)
+private val LocalGreenBg = Color(0xFFECFDF5)
+private val LocalGreenText = Color(0xFF0D7A5F)
+private val WarnBg = Color(0xFFFFF8EB)
+private val WarnText = Color(0xFF8A4B08)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
