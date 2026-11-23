@@ -559,7 +559,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                     </button>
                   </div>
                 </div>
-                <img className="hero-img" src="/images/class-progress.jpg" alt="Teacher gradebook and progress analytics" />
+                <img className="hero-img" src="/onboarding-art.jpg" alt="A phone scanning a handwritten worksheet next to a laptop showing class charts" />
               </section>
 
               <section className="stats-strip">
@@ -1002,7 +1002,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                 )}
               </div>
 
-              <img className="hero-img" src="/images/parent-voice.jpg" alt="Parent listening to translated voice report" />
+              <img className="hero-img" src="/images/parent-voice-dark.jpg" alt="Parent listening to translated voice report" />
             </section>
           )}
 

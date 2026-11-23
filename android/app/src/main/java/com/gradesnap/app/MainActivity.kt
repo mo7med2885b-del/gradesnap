@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -29,7 +30,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,16 +58,24 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private val InkDark = Color(0xFF111827)
-private val InkMuted = Color(0xFF5B6778)
+// Same palette as the web app: light-blue page, white cards, dark frame, pastel accents.
+private val InkDark = Color(0xFF0F1115)
+private val Frame = Color(0xFF1C1C1E)
+private val InkMuted = Color(0xFF6B7280)
+private val PageBlue = Color(0xFFE7F0FB)
 private val SteelBlue = Color(0xFF1F5685)
-private val SteelSoft = Color(0xFFEEF4FA)
+private val SteelSoft = Color(0xFFDCEBFB)
 private val EmeraldTeal = Color(0xFF0D7A5F)
-private val EmeraldSoft = Color(0xFFECFDF5)
+private val EmeraldSoft = Color(0xFFDFF1E3)
+private val Lilac = Color(0xFFE7E0F7)
+private val Cream = Color(0xFFF8F0D4)
+private val FieldGrey = Color(0xFFF5F7FB)
 private val SurfaceWhite = Color(0xFFFFFFFF)
-private val Hairline = Color(0xFFE4EAF2)
-private val WarnBg = Color(0xFFFFF8EB)
+private val Hairline = Color(0xFFE6E9EF)
+private val WarnBg = Color(0xFFFFF5E1)
 private val WarnText = Color(0xFF8A4B08)
+private val CardShape = RoundedCornerShape(24.dp)
+private val PillShape = RoundedCornerShape(999.dp)
 
 private data class StudentSummary(
     val id: String,
@@ -104,7 +116,9 @@ private data class BatchItem(
     val status: String, // Queued | Grading | Done | Failed
     val result: GradeResult? = null,
     val error: String? = null,
-    val saved: Boolean = false
+    val saved: Boolean = false,
+    val thumb: androidx.compose.ui.graphics.ImageBitmap? = null,
+    val startedAt: Long? = null
 )
 
 @Composable
@@ -207,13 +221,26 @@ fun GradeSnapAppScreen() {
             result = null
             selectedBatchIndex = null
             assignedStudent = emptyMap()
+            activeTab = AppTab.SNAP
             batch = uris.indices.map { BatchItem(it, "Queued") }
+            // Small previews first, so the teacher sees every page in the queue right away.
+            uris.forEachIndexed { i, uri ->
+                val thumb = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val full = decodeUri(uri)
+                        val h = 240
+                        val w = (full.width * h / full.height.coerceAtLeast(1)).coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(full, w, h, true).asImageBitmap()
+                    }.getOrNull()
+                }
+                updateBatch(i) { it.copy(thumb = thumb) }
+            }
             val parallel = if (nanoStatus.startsWith("AVAILABLE")) 1 else 4
             val gate = Semaphore(parallel)
             uris.mapIndexed { i, uri ->
                 async {
                     gate.withPermit {
-                        updateBatch(i) { it.copy(status = "Grading") }
+                        updateBatch(i) { it.copy(status = "Grading", startedAt = System.currentTimeMillis()) }
                         runCatching {
                             val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
                             grader.gradeBitmap(bmp)
@@ -237,11 +264,7 @@ fun GradeSnapAppScreen() {
         ActivityResultContracts.TakePicture()
     ) { saved ->
         val uri = pendingPhotoUri
-        if (saved && uri != null) {
-            runCatching { decodeUri(uri) }
-                .onSuccess { gradeBitmap(it) }
-                .onFailure { errorMsg = "Could not read photo: ${it.message}" }
-        }
+        if (saved && uri != null) gradeMany(listOf(uri))
     }
 
     fun startFullResCamera() {
@@ -268,17 +291,7 @@ fun GradeSnapAppScreen() {
     // Pick as many worksheet photos as you like; one photo grades straight away, several become a batch.
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetMultipleContents()
-    ) { uris: List<Uri> ->
-        when {
-            uris.size == 1 -> {
-                batch = emptyList()
-                runCatching { decodeUri(uris[0]) }
-                    .onSuccess { gradeBitmap(it) }
-                    .onFailure { errorMsg = "Could not open image: ${it.message}" }
-            }
-            uris.size > 1 -> gradeMany(uris)
-        }
-    }
+    ) { uris: List<Uri> -> gradeMany(uris) }
 
     /** Returns false (and shows why) when the page has no student yet. */
     fun saveSubmissionToFirestore(
@@ -326,9 +339,7 @@ fun GradeSnapAppScreen() {
         return true
     }
 
-    val bgBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xFFFFFFFF), Color(0xFFF6F9FC), Color(0xFFEEF4FA))
-    )
+    val bgBrush = Brush.verticalGradient(colors = listOf(PageBlue, Color(0xFFEFF5FC)))
 
     Box(
         modifier = Modifier
@@ -352,10 +363,10 @@ fun GradeSnapAppScreen() {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
-                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(InkDark),
+                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(Cream),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.School, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.School, contentDescription = null, tint = Frame, modifier = Modifier.size(21.dp))
                     }
                     Column {
                         Text("GradeSnap", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
@@ -365,9 +376,8 @@ fun GradeSnapAppScreen() {
 
                 val isNanoReady = nanoStatus.startsWith("AVAILABLE")
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isNanoReady) EmeraldSoft else SteelSoft,
-                    border = BorderStroke(1.dp, if (isNanoReady) Color(0xFFB8EBD5) else Color(0xFFD5E4F2))
+                    shape = PillShape,
+                    color = if (isNanoReady) EmeraldSoft else SteelSoft
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
@@ -394,18 +404,17 @@ fun GradeSnapAppScreen() {
                 AppTab.HOME -> {
                     val classAvg = roster.map { it.scorePct }.average().toInt()
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MetricTile(Modifier.weight(1f), "On-Device ($0)", "$onDeviceCount", Icons.Rounded.Memory, EmeraldTeal, EmeraldSoft)
-                        MetricTile(Modifier.weight(1f), "Class Avg", "$classAvg%", Icons.Rounded.TrendingUp, SteelBlue, SteelSoft)
+                        MetricTile(Modifier.weight(1f), "Graded on device ($0)", "$onDeviceCount", Icons.Rounded.Memory, Lilac)
+                        MetricTile(Modifier.weight(1f), "Class average", "$classAvg%", Icons.Rounded.TrendingUp, EmeraldSoft)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MetricTile(Modifier.weight(1f), "Students", "${roster.size}", Icons.Rounded.Groups, InkDark, Color(0xFFF2F5F9))
-                        MetricTile(Modifier.weight(1f), "Cloud Calls", "$cloudCount", Icons.Rounded.CloudDone, SteelBlue, SteelSoft)
+                        MetricTile(Modifier.weight(1f), "Students", "${roster.size}", Icons.Rounded.Groups, Cream)
+                        MetricTile(Modifier.weight(1f), "Cloud calls", "$cloudCount", Icons.Rounded.CloudDone, SteelSoft)
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = CardShape,
                         color = SurfaceWhite,
-                        border = BorderStroke(1.dp, Hairline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -419,9 +428,9 @@ fun GradeSnapAppScreen() {
 
                     Button(
                         onClick = { activeTab = AppTab.SNAP },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = PillShape,
                         colors = ButtonDefaults.buttonColors(containerColor = InkDark),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                        modifier = Modifier.fillMaxWidth().height(52.dp)
                     ) {
                         Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -431,38 +440,37 @@ fun GradeSnapAppScreen() {
 
                 AppTab.SNAP -> {
                     // Compact Action Bar
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = InkDark,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Grade Worksheet", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                Text("Full-res camera or pick from GradeSnapSamples", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                    Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Column {
+                                Text("Grade worksheets", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    "Snap a page or pick as many photos as you like",
+                                    color = Color(0xFFA1A1AA), fontSize = 12.5.sp
+                                )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledIconButton(
-                                    onClick = { galleryLauncher.launch("image/*") },
-                                    enabled = !busy,
-                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF1F2937))
-                                ) {
-                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Pick Photo", tint = Color.White)
-                                }
-                                FilledIconButton(
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
                                     onClick = { launchCameraWithPermission() },
                                     enabled = !busy,
-                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = EmeraldTeal)
+                                    shape = PillShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Cream, contentColor = Frame),
+                                    modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
-                                    if (busy) {
-                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
-                                    } else {
-                                        Icon(Icons.Rounded.CameraAlt, contentDescription = "Snap", tint = Color.White)
-                                    }
+                                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Snap", fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = { galleryLauncher.launch("image/*") },
+                                    enabled = !busy,
+                                    shape = PillShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSoft, contentColor = Frame),
+                                    modifier = Modifier.weight(1f).height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Photos", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -483,109 +491,53 @@ fun GradeSnapAppScreen() {
                         }
                     }
 
-                    if (batch.size > 1) {
-                        val done = batch.count { it.status == "Done" }
-                        val local = batch.count { it.result?.engine == "on-device" }
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = SurfaceWhite,
-                            border = BorderStroke(1.dp, Hairline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Batch: $done of ${batch.size} graded", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = InkDark)
-                                        Text(
-                                            "$local on-device · ${done - local} cloud · " +
-                                                if (nanoStatus.startsWith("AVAILABLE")) "one at a time on Nano" else "4 at a time in cloud",
-                                            fontSize = 12.sp, color = InkMuted
-                                        )
-                                    }
-                                    if (!busy && done > 0 && batch.any { it.result != null && !it.saved }) {
-                                        Button(
-                                            onClick = {
-                                                var savedNow = 0
-                                                var missing = 0
-                                                batch.filter { it.result != null && !it.saved }.forEach { item ->
-                                                    if (studentFor(item.index, item.result) == null) { missing++; return@forEach }
-                                                    val ov = if (item.index == selectedBatchIndex) overrides else emptyMap()
-                                                    if (saveSubmissionToFirestore(item.result!!, ov, item.index)) {
-                                                        updateBatch(item.index) { it.copy(saved = true) }
-                                                        savedNow++
-                                                    }
-                                                }
-                                                syncMsg = "Saved $savedNow worksheets (they sync when online)"
-                                                errorMsg = if (missing > 0) "$missing page(s) need a student: tap them in the list and choose." else null
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal)
-                                        ) {
-                                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Save all")
-                                        }
-                                    }
+                    if (batch.isNotEmpty()) {
+                        BatchProgressCard(
+                            batch = batch,
+                            selectedIndex = selectedBatchIndex,
+                            onDevice = nanoStatus.startsWith("AVAILABLE"),
+                            busy = busy,
+                            onSelect = { item ->
+                                if (item.index != selectedBatchIndex) {
+                                    result = item.result
+                                    overrides = emptyMap()
+                                    selectedBatchIndex = item.index
                                 }
-                                Column(
-                                    Modifier.heightIn(max = 190.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    batch.forEach { item ->
-                                        val r = item.result
-                                        val selected = item.index == selectedBatchIndex
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(if (selected) SteelSoft else Color(0xFFF7F9FC))
-                                                .clickable(enabled = r != null) {
-                                                    if (r != null && item.index != selectedBatchIndex) {
-                                                        result = r
-                                                        overrides = emptyMap()
-                                                        selectedBatchIndex = item.index
-                                                    }
+                            },
+                            trailing = {
+                                if (batch.any { it.result != null && !it.saved }) {
+                                    Button(
+                                        onClick = {
+                                            var savedNow = 0
+                                            var missing = 0
+                                            batch.filter { it.result != null && !it.saved }.forEach { item ->
+                                                if (studentFor(item.index, item.result) == null) { missing++; return@forEach }
+                                                val ov = if (item.index == selectedBatchIndex) overrides else emptyMap()
+                                                if (saveSubmissionToFirestore(item.result!!, ov, item.index)) {
+                                                    updateBatch(item.index) { it.copy(saved = true) }
+                                                    savedNow++
                                                 }
-                                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            when (item.status) {
-                                                "Done" -> Icon(
-                                                    if (r?.engine == "on-device") Icons.Rounded.Memory else Icons.Rounded.Cloud,
-                                                    contentDescription = r?.engine, tint = if (r?.engine == "on-device") EmeraldTeal else SteelBlue,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                "Grading" -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = SteelBlue)
-                                                "Failed" -> Icon(Icons.Rounded.ErrorOutline, contentDescription = "Failed", tint = Color(0xFFB42318), modifier = Modifier.size(16.dp))
-                                                else -> Icon(Icons.Rounded.Schedule, contentDescription = "Queued", tint = InkMuted, modifier = Modifier.size(16.dp))
                                             }
-                                            Text(
-                                                studentFor(item.index, r)?.name
-                                                    ?: if (r != null) "Page ${item.index + 1} · choose student" else "Page ${item.index + 1}",
-                                                fontSize = 13.sp, color = InkDark, fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Text(
-                                                when {
-                                                    r != null -> "${r.score}/${r.maxScore}" + if (item.saved) " · saved" else ""
-                                                    item.status == "Failed" -> "failed"
-                                                    else -> item.status.lowercase()
-                                                },
-                                                fontSize = 12.5.sp, color = InkMuted
-                                            )
-                                        }
+                                            syncMsg = if (savedNow > 0) "Saved $savedNow page(s) · they sync when online" else null
+                                            errorMsg = if (missing > 0) "$missing page(s) need a student: tap the page, then choose." else null
+                                        },
+                                        shape = PillShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = InkDark),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(if (batch.size > 1) "Save all" else "Save", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
-                        }
+                        )
                     }
 
                     if (result == null && !busy && batch.isEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = CardShape,
                             color = SurfaceWhite,
-                            border = BorderStroke(1.dp, Hairline),
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         ) {
                             Column(
@@ -610,9 +562,8 @@ fun GradeSnapAppScreen() {
                         val isLocal = r.engine == "on-device"
                         val computedScore = r.payload.answers.count { a -> overrides[a.id] ?: a.correct }
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = CardShape,
                             color = SurfaceWhite,
-                            border = BorderStroke(1.dp, Hairline),
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -694,7 +645,7 @@ fun GradeSnapAppScreen() {
                                     }
                                     Button(
                                         onClick = { saveSubmissionToFirestore(r) },
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = PillShape,
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                                     ) {
@@ -753,9 +704,8 @@ fun GradeSnapAppScreen() {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                         items(roster) { s ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = SurfaceWhite,
-                                border = BorderStroke(1.dp, Hairline),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -800,9 +750,8 @@ fun GradeSnapAppScreen() {
 
                 AppTab.ENGINE -> {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = CardShape,
                         color = SurfaceWhite,
-                        border = BorderStroke(1.dp, Hairline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -817,7 +766,7 @@ fun GradeSnapAppScreen() {
                                             nanoStatus = runCatching { grader.checkOnDeviceStatus() }.getOrElse { "Err: ${it.message}" }
                                         }
                                     },
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = PillShape,
                                     colors = ButtonDefaults.buttonColors(containerColor = InkDark)
                                 ) { Text("Re-check Nano") }
                                 if (nanoStatus == "DOWNLOADABLE") {
@@ -847,7 +796,7 @@ fun GradeSnapAppScreen() {
                                                 }
                                             }
                                         },
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = PillShape,
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal)
                                     ) { Text("Download Nano") }
                                 }
@@ -863,11 +812,10 @@ fun GradeSnapAppScreen() {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 14.dp)
-                .shadow(10.dp, RoundedCornerShape(999.dp))
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xF2FFFFFF))
-                .border(1.dp, Hairline, RoundedCornerShape(999.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .shadow(14.dp, PillShape)
+                .clip(PillShape)
+                .background(Frame)
+                .padding(horizontal = 8.dp, vertical = 7.dp)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 NavIconBtn(Icons.Rounded.Home, activeTab == AppTab.HOME) { activeTab = AppTab.HOME }
@@ -879,31 +827,217 @@ fun GradeSnapAppScreen() {
     }
 }
 
+/** Pastel stat tile, same as the web overview cards. */
 @Composable
 private fun MetricTile(
     modifier: Modifier,
     title: String,
     value: String,
     icon: ImageVector,
-    tint: Color,
-    iconBg: Color
+    bg: Color
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceWhite,
-        border = BorderStroke(1.dp, Hairline)
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Surface(modifier = modifier, shape = CardShape, color = bg) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(iconBg),
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(SurfaceWhite),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                Icon(icon, contentDescription = null, tint = InkDark, modifier = Modifier.size(18.dp))
             }
-            Text(value, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
-            Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkMuted)
+            Text(value, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+            Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkDark.copy(alpha = 0.65f))
         }
+    }
+}
+
+/**
+ * Live view of a grading batch: overall progress, the page being read (with a moving scan line over its photo),
+ * real elapsed time and an estimate from this phone's own measured speed.
+ */
+@Composable
+private fun BatchProgressCard(
+    batch: List<BatchItem>,
+    selectedIndex: Int?,
+    onDevice: Boolean,
+    busy: Boolean,
+    onSelect: (BatchItem) -> Unit,
+    trailing: @Composable () -> Unit
+) {
+    val done = batch.count { it.status == "Done" || it.status == "Failed" }
+    val current = batch.firstOrNull { it.status == "Grading" }
+    val measured = batch.mapNotNull { it.result?.latencyMs }
+    val avgMs = if (measured.isNotEmpty()) measured.average().toLong() else if (onDevice) 13_000L else 8_000L
+
+    // Ticks every 250 ms while busy so elapsed time and the bar move smoothly.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(busy) {
+        while (busy) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(250) }
+        now = System.currentTimeMillis()
+    }
+    val elapsedMs = current?.startedAt?.let { (now - it).coerceAtLeast(0) } ?: 0L
+    val partial = if (current != null) (elapsedMs.toFloat() / avgMs).coerceIn(0f, 0.92f) else 0f
+    val target = ((done + partial) / batch.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val progress by androidx.compose.animation.core.animateFloatAsState(target, label = "batchProgress")
+    val remainingPages = batch.count { it.status == "Queued" } + (if (current != null) 1 else 0)
+    val etaSec = ((remainingPages * avgMs - elapsedMs).coerceAtLeast(0) / 1000)
+
+    Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(if (onDevice) Lilac else SteelSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (busy) PulsingIcon(if (onDevice) Icons.Rounded.Memory else Icons.Rounded.Cloud)
+                    else Icon(Icons.Rounded.TaskAlt, contentDescription = null, tint = InkDark, modifier = Modifier.size(20.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (busy && current != null) "Grading page ${current.index + 1} of ${batch.size}"
+                        else "${batch.count { it.status == "Done" }} of ${batch.size} pages graded",
+                        fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkDark
+                    )
+                    Text(
+                        if (onDevice) "Gemini Nano on this phone · \$0 · photos stay here"
+                        else "Cloud Gemini · this phone has no Nano",
+                        fontSize = 12.sp, color = InkMuted
+                    )
+                }
+                if (!busy) trailing()
+            }
+
+            // Overall progress
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(PillShape).background(FieldGrey)) {
+                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(PillShape).background(InkDark))
+            }
+
+            if (busy && current != null) {
+                val stage = when {
+                    elapsedMs < 1_200 -> "Preparing the photo"
+                    elapsedMs < avgMs * 0.85 -> "Reading the handwriting"
+                    else -> "Matching answers to the key"
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("$stage…", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = InkDark)
+                    Text(
+                        "${elapsedMs / 1000}s · ~${etaSec}s left",
+                        fontSize = 12.5.sp, color = InkMuted
+                    )
+                }
+            }
+
+            // One thumbnail per page: dim = waiting, moving scan line = being read, badge = score
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(batch.size) { i ->
+                    val item = batch[i]
+                    PageThumb(item, selected = item.index == selectedIndex, onClick = { if (item.result != null) onSelect(item) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PulsingIcon(icon: ImageVector) {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse")
+    val scale by t.animateFloat(
+        initialValue = 0.85f, targetValue = 1.12f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "pulseScale"
+    )
+    Icon(
+        icon, contentDescription = null, tint = InkDark,
+        modifier = Modifier.size(20.dp).graphicsLayer(scaleX = scale, scaleY = scale)
+    )
+}
+
+@Composable
+private fun PageThumb(item: BatchItem, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    val grading = item.status == "Grading"
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "scan")
+    val scan by t.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.LinearEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "scanLine"
+    )
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(
+            modifier = Modifier
+                .size(width = 74.dp, height = 98.dp)
+                .clip(shape)
+                .background(FieldGrey)
+                .border(
+                    width = if (selected || grading) 2.dp else 1.dp,
+                    color = when { grading -> EmeraldTeal; selected -> InkDark; else -> Hairline },
+                    shape = shape
+                )
+                .clickable(enabled = item.result != null, onClick = onClick)
+        ) {
+            item.thumb?.let {
+                androidx.compose.foundation.Image(
+                    bitmap = it, contentDescription = "Page ${item.index + 1}",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                        .graphicsLayer(alpha = if (item.status == "Queued") 0.45f else 1f)
+                )
+            }
+            if (grading) {
+                // Scan line sweeping over the page while Nano reads it
+                Box(
+                    Modifier.fillMaxSize().drawWithContent {
+                        drawContent()
+                        val y = size.height * scan
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                listOf(Color.Transparent, EmeraldTeal.copy(alpha = 0.28f)),
+                                startY = y - 40f, endY = y
+                            ),
+                            topLeft = androidx.compose.ui.geometry.Offset(0f, (y - 40f).coerceAtLeast(0f)),
+                            size = androidx.compose.ui.geometry.Size(size.width, 40f.coerceAtMost(y))
+                        )
+                        drawLine(EmeraldTeal, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), strokeWidth = 4f)
+                    }
+                )
+            }
+            val r = item.result
+            if (r != null) {
+                Surface(
+                    shape = PillShape, color = InkDark,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
+                ) {
+                    Row(Modifier.padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Icon(if (r.engine == "on-device") Icons.Rounded.Memory else Icons.Rounded.Cloud, contentDescription = r.engine, tint = Cream, modifier = Modifier.size(11.dp))
+                        Text("${r.score}/${r.maxScore}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (item.status == "Failed") {
+                Box(Modifier.fillMaxSize().background(Color(0xCCFDECEA)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.ErrorOutline, contentDescription = "Failed", tint = Color(0xFFB42318))
+                }
+            }
+            if (item.saved) {
+                Icon(
+                    Icons.Rounded.CheckCircle, contentDescription = "Saved", tint = EmeraldTeal,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp).clip(CircleShape).background(SurfaceWhite)
+                )
+            }
+        }
+        Text(
+            when (item.status) {
+                "Queued" -> "Waiting"
+                "Grading" -> "Reading…"
+                "Failed" -> "Failed"
+                else -> "Page ${item.index + 1}"
+            },
+            fontSize = 11.sp, color = if (grading) EmeraldTeal else InkMuted, fontWeight = FontWeight.SemiBold
+        )
     }
 }
 
@@ -930,14 +1064,14 @@ private fun NavIconBtn(icon: ImageVector, selected: Boolean, onClick: () -> Unit
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(if (selected) InkDark else Color.Transparent)
+            .background(if (selected) Cream else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             icon,
             contentDescription = null,
-            tint = if (selected) Color.White else InkMuted,
+            tint = if (selected) Frame else Color(0xFFA1A1AA),
             modifier = Modifier.size(21.dp)
         )
     }
