@@ -147,6 +147,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     val scope = rememberCoroutineScope()
 
     var activeTab by remember { mutableStateOf(AppTab.SNAP) }
+    var cloudOnly by remember { mutableStateOf(false) }
     var cloudModel by remember { mutableStateOf("gemini-3.5-flash-lite") }
     val grader = remember(cloudModel) { HybridGrader(cloudModelName = cloudModel) }
 
@@ -258,7 +259,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             overrides = emptyMap()
             selectedBatchIndex = null
             assignedStudent = assignedStudent - (-1)
-            runCatching { grader.gradeBitmap(bmp) }
+            runCatching { grader.gradeBitmap(bmp, forceCloud = cloudOnly) }
                 .onSuccess { res ->
                     result = res
                     if (res.engine == "on-device") onDeviceCount++ else cloudCount++
@@ -301,7 +302,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 }
                 updateBatch(i) { it.copy(thumb = thumb) }
             }
-            val parallel = if (nanoStatus.startsWith("AVAILABLE")) 1 else 4
+            val parallel = if (!cloudOnly && nanoStatus.startsWith("AVAILABLE")) 1 else 2
             val gate = Semaphore(parallel)
             uris.mapIndexed { i, uri ->
                 async {
@@ -309,7 +310,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         updateBatch(i) { it.copy(status = "Grading", startedAt = System.currentTimeMillis()) }
                         runCatching {
                             val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
-                            grader.gradeBitmap(bmp)
+                            grader.gradeBitmap(bmp, forceCloud = cloudOnly)
                         }.onSuccess { res ->
                             if (res.engine == "on-device") onDeviceCount++ else cloudCount++
                             updateBatch(i) { it.copy(status = "Done", result = res) }
@@ -630,6 +631,16 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     "Snap one page or pick many",
                                     color = Color(0xFFA1A1AA), fontSize = 12.5.sp
                                 )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(false to "Auto", true to "Cloud").forEach { (c, label) ->
+                                    Surface(
+                                        shape = PillShape, color = if (cloudOnly == c) Color.White else Color(0xFF3A3A3C),
+                                        modifier = Modifier.clickable(enabled = !busy) { cloudOnly = c }
+                                    ) {
+                                        Text(label, Modifier.padding(horizontal = 16.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (cloudOnly == c) Frame else Color(0xFFD4D4D8))
+                                    }
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
