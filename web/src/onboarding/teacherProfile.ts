@@ -1,5 +1,6 @@
 import { collection, doc, getDoc, getDocs, serverTimestamp, writeBatch } from "firebase/firestore";
 import { getFirebaseServices } from "../firebase";
+import { AVATAR_IDS } from "../lib/avatars";
 
 export interface TeacherProfile {
   displayName: string;
@@ -17,6 +18,7 @@ export interface RosterStudent {
   firstName: string;
   lastName: string;
   parentLanguage: string;
+  avatar?: string;
 }
 
 export interface TeacherClass {
@@ -69,8 +71,9 @@ export async function saveOnboarding(
       firstName: s.firstName,
       lastName: s.lastName,
       parentLanguage: s.parentLanguage,
+      avatar: AVATAR_IDS[i % AVATAR_IDS.length],
     });
-    return { id, ...s };
+    return { id, ...s, avatar: AVATAR_IDS[i % AVATAR_IDS.length] };
   });
 
   const fullProfile: TeacherProfile = { ...profile, classId };

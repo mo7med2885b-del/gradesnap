@@ -78,26 +78,6 @@ private val WarnText = Color(0xFF8A4B08)
 private val CardShape = RoundedCornerShape(24.dp)
 private val PillShape = RoundedCornerShape(999.dp)
 
-private data class StudentSummary(
-    val id: String,
-    val name: String,
-    val parentLang: String,
-    val scorePct: Int
-)
-
-private val SAMPLE_ROSTER = listOf(
-    StudentSummary("s01", "Amina Hassan", "Arabic", 80),
-    StudentSummary("s02", "Mateo Rivera", "Spanish", 60),
-    StudentSummary("s03", "Chloé Dubois", "French", 90),
-    StudentSummary("s04", "Juma Ochieng", "Swahili", 50),
-    StudentSummary("s05", "Priya Nair", "Hindi", 85),
-    StudentSummary("s06", "Omar Kamel", "Arabic", 70),
-    StudentSummary("s07", "Sofia Morales", "Spanish", 95),
-    StudentSummary("s08", "Liam Carter", "English", 65),
-    StudentSummary("s09", "Nadia Bennani", "French", 75),
-    StudentSummary("s10", "Zainab Mwangi", "Swahili", 55)
-)
-
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -177,31 +157,53 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     var overrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var onDeviceCount by remember { mutableIntStateOf(0) }
     var cloudCount by remember { mutableIntStateOf(0) }
-    // A real teacher's class comes from Firestore (same docs as the web); new students have no score yet (-1).
-    var roster by remember {
-        mutableStateOf(
-            classData?.students?.map { StudentSummary(it.id, it.fullName, it.parentLanguage, -1) } ?: SAMPLE_ROSTER
-        )
-    }
+    // A real teacher's class comes from Firestore (same docs as the web). The demo class is local.
+    var sampleRoster by remember { mutableStateOf(SAMPLE_ROSTER) }
+    var baseStudents by remember { mutableStateOf(classData?.students ?: emptyList()) }
     val classTitle = classData?.profile?.className ?: "Grade 5 Maths · Room 3"
 
-    // Follow the class's saved pages live: the web app writes to the same place, so both stay in sync.
+    // Follow the class live: pages, students and sent reports are shared with the web app.
     var subs by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var reports by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
     DisposableEffect(classData?.profile?.classId) {
-        val reg = classData?.profile?.classId?.let { id ->
-            Firebase.firestore.collection("classes").document(id).collection("submissions")
-                .addSnapshotListener { snap, _ ->
-                    subs = snap?.documents?.map { it.data ?: emptyMap() }
-                        ?.sortedBy { (it["gradedAt"] as? Number)?.toLong() ?: 0L } ?: emptyList()
-                }
+        val id = classData?.profile?.classId
+        val cls = id?.let { Firebase.firestore.collection("classes").document(it) }
+        val r1 = cls?.collection("submissions")?.addSnapshotListener { snap, _ ->
+            subs = snap?.documents?.map { it.data ?: emptyMap() }?.sortedBy { (it["gradedAt"] as? Number)?.toLong() ?: 0L } ?: emptyList()
         }
-        onDispose { reg?.remove() }
+        val r2 = cls?.collection("students")?.addSnapshotListener { snap, _ ->
+            baseStudents = snap?.documents?.map { d ->
+                RosterStudent(
+                    id = d.id, firstName = d.getString("firstName").orEmpty(), lastName = d.getString("lastName").orEmpty(),
+                    parentLanguage = d.getString("parentLanguage") ?: "English", avatar = d.getString("avatar")?.takeIf { it.isNotBlank() }
+                )
+            }?.sortedBy { it.firstName.lowercase() } ?: emptyList()
+        }
+        val r3 = cls?.collection("reports")?.addSnapshotListener { snap, _ -> reports = snap?.documents?.map { it.data ?: emptyMap() } ?: emptyList() }
+        onDispose { r1?.remove(); r2?.remove(); r3?.remove() }
     }
-    LaunchedEffect(subs) {
-        if (classData != null) {
-            val last = subs.associate { (it["studentId"] as? String ?: "") to ((it["pct"] as? Number)?.toInt() ?: -1) }
-            roster = roster.map { it.copy(scorePct = last[it.id] ?: -1) }
+    val derivedRoster = remember(baseStudents, subs) { buildRoster(baseStudents, subs) }
+    val roster = if (classData != null) derivedRoster else sampleRoster
+
+    var studentDialog by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<StudentSummary?>(null) }
+
+    fun saveStudentDoc(s: StudentSummary?, first: String, last: String, lang: String, avatar: String) {
+        val id = s?.id ?: "s" + System.currentTimeMillis().toString(36)
+        val classId = classData?.profile?.classId
+        if (classId != null) {
+            Firebase.firestore.collection("classes").document(classId).collection("students").document(id)
+                .set(mapOf("firstName" to first, "lastName" to last, "parentLanguage" to lang, "avatar" to avatar), com.google.firebase.firestore.SetOptions.merge())
+        } else {
+            val updated = StudentSummary(id, "$first $last".trim(), lang, s?.scorePct ?: -1, avatar, first, last, s?.history ?: emptyList(), s?.mistakes ?: emptyList(), s?.skills ?: emptyMap())
+            sampleRoster = if (sampleRoster.any { it.id == id }) sampleRoster.map { if (it.id == id) updated else it } else sampleRoster + updated
         }
+    }
+
+    fun removeStudent(s: StudentSummary) {
+        val classId = classData?.profile?.classId
+        if (classId != null) Firebase.firestore.collection("classes").document(classId).collection("students").document(s.id).delete()
+        else sampleRoster = sampleRoster.filter { it.id != s.id }
     }
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var batch by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
@@ -380,7 +382,11 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             val finalScore = finalAnswers.count { it["correct"] == true }
             val pct = (finalScore * 100) / maxOf(1, r.maxScore)
 
-            roster = roster.map { if (it.id == matched.id) it.copy(scorePct = pct) else it }
+            if (classData == null) {
+                sampleRoster = sampleRoster.map {
+                    if (it.id == matched.id) it.copy(scorePct = pct, history = it.history + HistoryPt(pct, System.currentTimeMillis(), "Worksheet", r.engine, "$finalScore/${r.maxScore}")) else it
+                }
+            }
 
             // Same document the web app writes: classes/{classId}/submissions. Guests keep a private copy.
             val data = mapOf(
@@ -404,6 +410,16 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             syncMsg = "Saved ${matched.name} · $finalScore/${r.maxScore}"
         }
         return true
+    }
+
+    if (studentDialog) {
+        StudentDialog(
+            initial = editing,
+            usedAvatars = roster.map { it.avatar },
+            defaultLang = classData?.profile?.defaultParentLanguage ?: "English",
+            onSave = { first, last, lang, avatar, _ -> saveStudentDoc(editing, first, last, lang, avatar); studentDialog = false; editing = null },
+            onDismiss = { studentDialog = false; editing = null }
+        )
     }
 
     val bgBrush = Brush.verticalGradient(colors = listOf(PageBlue, Color(0xFFEFF5FC)))
@@ -830,20 +846,14 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 }
 
                 AppTab.STUDENTS -> {
-                    Text("Students & Graphs", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
-                    Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Class Roster", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = InkDark, modifier = Modifier.weight(1f))
-                                Surface(shape = PillShape, color = FieldGrey) {
-                                    Text("${roster.size} students", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = InkMuted)
-                                }
-                            }
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(roster) { s -> StudentRow(s, onClick = {}) }
-                            }
-                        }
-                    }
+                    StudentsScreen(
+                        roster = roster,
+                        reports = reports,
+                        onAdd = { editing = null; studentDialog = true },
+                        onEdit = { editing = it; studentDialog = true },
+                        onRemove = { removeStudent(it) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 AppTab.ENGINE -> {
@@ -943,43 +953,6 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 NavIconBtn(Icons.Rounded.Groups, activeTab == AppTab.STUDENTS) { activeTab = AppTab.STUDENTS }
                 NavIconBtn(Icons.Rounded.Memory, activeTab == AppTab.ENGINE) { activeTab = AppTab.ENGINE }
             }
-        }
-    }
-}
-
-/** Student row, same as the web roster item: grey pill row, white initials tile, score pill. */
-@Composable
-private fun StudentRow(s: StudentSummary, selected: Boolean = false, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (selected) Lilac else FieldGrey)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(if (selected) Frame else SurfaceWhite),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                s.name.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2),
-                fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = if (selected) Color.White else Frame
-            )
-        }
-        Column(Modifier.weight(1f)) {
-            Text(s.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = InkDark)
-            Text("Parent: ${s.parentLang}", fontSize = 12.sp, color = InkMuted)
-        }
-        val ungraded = s.scorePct < 0
-        Surface(shape = PillShape, color = when { ungraded -> SurfaceWhite; s.scorePct >= 70 -> EmeraldSoft; else -> WarnBg }) {
-            Text(
-                if (ungraded) "New" else "${s.scorePct}%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                fontWeight = FontWeight.Bold, fontSize = 12.5.sp,
-                color = when { ungraded -> InkMuted; s.scorePct >= 70 -> EmeraldTeal; else -> WarnText }
-            )
         }
     }
 }

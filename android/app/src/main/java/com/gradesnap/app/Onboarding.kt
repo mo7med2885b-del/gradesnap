@@ -173,7 +173,7 @@ fun OnboardingScreen(
                 when (step) {
                     Step.ACCOUNT -> {
                         Title(if (signUp) "Create your account" else "Welcome back", "")
-                        GhostPill("Continue with Google", Icons.Rounded.AccountCircle, enabled = !busy) {
+                        GhostPill("Continue with Google", Icons.Rounded.AccountCircle, enabled = !busy, painter = painterResource(R.drawable.ic_google)) {
                             run {
                                 val user = googleSignIn(ctx)
                                 if (name.isBlank()) name = user.displayName.orEmpty()
@@ -401,14 +401,16 @@ private fun SecondaryPill(text: String, icon: ImageVector, enabled: Boolean = tr
 }
 
 @Composable
-private fun GhostPill(text: String, icon: ImageVector, fill: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
+private fun GhostPill(text: String, icon: ImageVector, fill: Boolean = true, enabled: Boolean = true, painter: androidx.compose.ui.graphics.painter.Painter? = null, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick, enabled = enabled, shape = OPill,
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE6E9EF)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = OInk),
         modifier = (if (fill) Modifier.fillMaxWidth() else Modifier).height(50.dp)
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(8.dp))
+        if (painter != null) Image(painter, contentDescription = null, modifier = Modifier.size(20.dp))
+        else Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(10.dp))
         Text(text, fontWeight = FontWeight.SemiBold)
     }
 }

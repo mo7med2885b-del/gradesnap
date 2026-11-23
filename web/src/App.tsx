@@ -33,12 +33,25 @@ import {
   type ClassSummaryPayload,
 } from "./hybridAi";
 import GradeWorkspace, { type SaveEntry } from "./GradeWorkspace";
+import Avatar from "./components/Avatar";
+import { LineChart } from "./components/charts";
+import StudentDialog from "./components/StudentDialog";
+import StudentsDashboard from "./components/StudentsDashboard";
+import { nextAvatar, SAMPLE_AVATARS } from "./lib/avatars";
+import { classTrend } from "./lib/perf";
 import {
   deriveStudents,
   loadSharedReport,
+  removeStudent,
+  saveReportRecord,
   saveSharedReport,
+  saveStudent,
   saveSubmission,
+  subscribeReports,
+  subscribeStudents,
   subscribeSubmissions,
+  type ReportRecord,
+  type RosterEntry,
   type SharedReport,
   type StudentRecord,
   type Submission,
@@ -55,6 +68,7 @@ const INITIAL_STUDENTS: StudentRecord[] = sampleData.students.map((s, idx) => {
   const base = PCT_BASE[idx] ?? 75;
   return {
     ...s,
+    avatar: SAMPLE_AVATARS[s.firstName],
     quizHistory: [
       { label: "Wk 1", pct: Math.max(35, base - 15) },
       { label: "Wk 2", pct: Math.max(40, base - 5) },
@@ -77,7 +91,6 @@ const INITIAL_STUDENTS: StudentRecord[] = sampleData.students.map((s, idx) => {
   };
 });
 
-const initials = (s: { firstName: string; lastName: string }) => `${s.firstName[0] ?? ""}${s.lastName[0] ?? ""}`.toUpperCase();
 const latestPct = (s: StudentRecord) => s.quizHistory[s.quizHistory.length - 1]?.pct;
 
 interface AppProps {
@@ -92,8 +105,12 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   const [tab, setTab] = useState<TabId>("overview");
   const [sampleStudents, setSampleStudents] = useState<StudentRecord[]>(INITIAL_STUDENTS);
   const [subs, setSubs] = useState<Submission[]>([]);
-  const roster = classData?.students ?? sampleData.students;
-  const students = useMemo(() => (isSample ? sampleStudents : deriveStudents(roster, subs)), [isSample, sampleStudents, roster, subs]);
+  const [liveRoster, setLiveRoster] = useState<RosterEntry[]>(classData?.students ?? []);
+  const [liveReports, setLiveReports] = useState<ReportRecord[]>([]);
+  const [sampleReports, setSampleReports] = useState<ReportRecord[]>([]);
+  const [dialog, setDialog] = useState<null | { student?: RosterEntry }>(null);
+  const students = useMemo(() => (isSample ? sampleStudents : deriveStudents(liveRoster, subs)), [isSample, sampleStudents, liveRoster, subs]);
+  const reports = isSample ? sampleReports : liveReports;
   const skills: Record<string, string> = isSample ? sampleData.assignment.skills : {};
 
   const [selectedStudentId, setSelectedStudentId] = useState<string>(students[0]?.id ?? "");
@@ -140,8 +157,44 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   const classId = classData?.profile.classId;
   useEffect(() => {
     if (!classId || sharedToken) return;
-    return subscribeSubmissions(classId, setSubs);
+    const stops = [subscribeSubmissions(classId, setSubs), subscribeStudents(classId, setLiveRoster), subscribeReports(classId, setLiveReports)];
+    return () => stops.forEach((s) => s());
   }, [classId, sharedToken]);
+
+  const onErr = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+
+  // Older students (made before pictures existed) get a unique picture once, then it is saved with them.
+  useEffect(() => {
+    if (!classId || liveRoster.length === 0) return;
+    const missing = liveRoster.filter((s) => !s.avatar);
+    if (missing.length === 0) return;
+    const used = liveRoster.map((s) => s.avatar);
+    missing.forEach((m) => {
+      const a = nextAvatar(used);
+      used.push(a);
+      saveStudent(classId, { ...m, avatar: a }, onErr);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classId, liveRoster]);
+
+  function onSaveStudent(s: RosterEntry, another: boolean) {
+    if (classId) saveStudent(classId, s, onErr);
+    else
+      setSampleStudents((prev) =>
+        prev.some((x) => x.id === s.id)
+          ? prev.map((x) => (x.id === s.id ? { ...x, ...s } : x))
+          : [...prev, { ...s, quizHistory: [], skillScores: {}, recentMistakes: [] }]
+      );
+    setSelectedStudentId(s.id);
+    if (!another) setDialog(null);
+  }
+
+  function onRemoveStudent(s: StudentRecord) {
+    if (classId) removeStudent(classId, s.id, onErr);
+    else setSampleStudents((prev) => prev.filter((x) => x.id !== s.id));
+    const next = students.find((x) => x.id !== s.id);
+    if (next) setSelectedStudentId(next.id);
+  }
 
   function selectStudent(s: StudentRecord) {
     setSelectedStudentId(s.id);
@@ -265,7 +318,19 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
       setVoice({ url: tts.audioDataUrl, meta: `${tts.modelUsed} · ${(tts.latencyMs / 1000).toFixed(1)}s` });
       const token = `${selectedStudent.id}-${Date.now().toString(36)}`;
       await saveSharedReport(uid, token, { firstName: selectedStudent.firstName, translatedText: report.text, language: lang, audioDataUrl: tts.audioDataUrl });
-      setShareUrl(`${window.location.origin}/?report=${token}`);
+      const url = `${window.location.origin}/?report=${token}`;
+      setShareUrl(url);
+      const rec: ReportRecord = {
+        studentId: selectedStudent.id,
+        studentName: `${selectedStudent.firstName} ${selectedStudent.lastName}`.trim(),
+        language: lang,
+        text: report.text,
+        shareUrl: url,
+        hasAudio: true,
+        createdAt: Date.now(),
+      };
+      if (classId) saveReportRecord(classId, rec, onErr);
+      else setSampleReports((prev) => [rec, ...prev]);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -293,6 +358,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   const graded = students.filter((s) => s.quizHistory.length > 0);
   const classAvg = graded.length ? Math.round(graded.reduce((a, s) => a + (latestPct(s) ?? 0), 0) / graded.length) : null;
   const needHelp = graded.filter((s) => (latestPct(s) ?? 100) < 70).sort((a, b) => (latestPct(a) ?? 0) - (latestPct(b) ?? 0));
+  const trend = useMemo(() => classTrend(students, subs), [students, subs]);
   const skillAvgs = useMemo(() => {
     const codes = Array.from(new Set(graded.flatMap((s) => Object.keys(s.skillScores))));
     return codes.map((code) => {
@@ -416,8 +482,18 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                 <Stat cls="emerald" icon={<Cpu size={18} />} label="Graded on-device" value={`${isSample ? onDeviceCount : subs.filter((s) => s.engine === "on-device").length}`} />
                 <Stat cls="steel" icon={<TrendingUp size={18} />} label="Class average" value={classAvg === null ? "–" : `${classAvg}%`} />
                 <Stat cls="ink" icon={<Users size={18} />} label="Students" value={`${students.length}`} />
-                <Stat cls="emerald" icon={<Volume2 size={18} />} label="With grades" value={`${graded.length}`} />
+                <Stat cls="emerald" icon={<Volume2 size={18} />} label="Reports sent" value={`${reports.length}`} />
               </section>
+
+              {trend.length > 0 && (
+                <section className="card">
+                  <div className="card-header">
+                    <div className="card-title-row"><TrendingUp size={18} /><h3 className="card-title">Class progress</h3></div>
+                    <span className="pill">{trend[trend.length - 1].value - trend[0].value >= 0 ? "+" : ""}{trend[trend.length - 1].value - trend[0].value} pts</span>
+                  </div>
+                  <LineChart points={trend} />
+                </section>
+              )}
 
               {graded.length === 0 ? (
                 <section className="card empty">
@@ -470,72 +546,20 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
             />
           </div>
 
-          {tab === "students" && selectedStudent && (
-            <section className="students-layout">
-              <div className="card">
-                <div className="card-header">
-                  <h3 className="card-title">Class</h3>
-                  <span className="pill">{students.length}</span>
-                </div>
-                <div className="roster-list">
-                  {students.map((s) => (
-                    <StudentRow key={s.id} s={s} active={s.id === selectedStudent.id} onClick={() => selectStudent(s)} />
-                  ))}
-                </div>
-              </div>
-
-              <div className="card">
-                <div className="card-header">
-                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <div className="avatar" style={{ width: 44, height: 44 }}>{initials(selectedStudent)}</div>
-                    <div>
-                      <h2 className="card-title">{selectedStudent.firstName} {selectedStudent.lastName}</h2>
-                      <p className="card-desc">{selectedStudent.parentLanguage}</p>
-                    </div>
-                  </div>
-                  <div className="controls">
-                    <button className="btn btn-secondary" onClick={() => setTab("grade")}><FileCheck2 size={14} /> Grade</button>
-                    <button className="btn btn-emerald" onClick={() => setTab("reports")}><Volume2 size={14} /> Report</button>
-                  </div>
-                </div>
-
-                {selectedStudent.quizHistory.length === 0 ? (
-                  <p className="card-desc">No grades yet.</p>
-                ) : (
-                  <>
-                    <div className="bar-chart-card">
-                      <div className="bar-chart">
-                        {selectedStudent.quizHistory.map((pt, i) => (
-                          <div key={`${pt.label}-${i}`} className="bar-col">
-                            <span className="bar-val">{pt.pct}%</span>
-                            <div className="bar-track"><div className="bar-fill" style={{ height: `${pt.pct}%` }} /></div>
-                            <span className="bar-lbl">{pt.label}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {Object.entries(selectedStudent.skillScores).map(([code, pct]) => (
-                      <div key={code} className="skill-row">
-                        <div className="skill-top"><span><strong>{code}</strong>{skills[code] ? ` · ${skills[code]}` : ""}</span><span>{pct}%</span></div>
-                        <div className="skill-track"><div className="skill-fill" style={{ width: `${pct}%`, background: pct < 65 ? "#b45309" : "#0d7a5f" }} /></div>
-                      </div>
-                    ))}
-
-                    {selectedStudent.recentMistakes.length > 0 && (
-                      <div className="answers-list">
-                        {selectedStudent.recentMistakes.map((m) => (
-                          <div key={m.id} className="answer-row low-conf">
-                            <span><strong>{m.id}</strong> · wrote <strong>{m.got || "blank"}</strong>, expected {m.expected}</span>
-                            <span className="card-desc">{m.skillCode}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </section>
+          {tab === "students" && (
+            <StudentsDashboard
+              students={students}
+              subs={subs}
+              reports={reports}
+              skills={skills}
+              selectedId={selectedStudent?.id ?? ""}
+              onSelect={(id) => { const f = students.find((x) => x.id === id); if (f) selectStudent(f); }}
+              onAdd={() => setDialog({})}
+              onEdit={(s) => setDialog({ student: { id: s.id, firstName: s.firstName, lastName: s.lastName, parentLanguage: s.parentLanguage, avatar: s.avatar } })}
+              onRemove={onRemoveStudent}
+              onGrade={() => setTab("grade")}
+              onReport={(s) => { selectStudent(s); setTab("reports"); }}
+            />
           )}
 
           {tab === "reports" && selectedStudent && (
@@ -621,6 +645,15 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
           )}
         </main>
       </div>
+      {dialog && (
+        <StudentDialog
+          initial={dialog.student}
+          usedAvatars={students.map((x) => x.avatar)}
+          defaultLanguage={classData?.profile.defaultParentLanguage ?? "English"}
+          onSave={onSaveStudent}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </div>
   );
 }
@@ -642,7 +675,7 @@ function StudentRow({ s, active, onClick }: { s: StudentRecord; active?: boolean
   return (
     <button className={`student-item ${active ? "active" : ""}`} onClick={onClick}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <div className="avatar">{initials(s)}</div>
+        <Avatar s={s} size={38} />
         <div style={{ textAlign: "left" }}>
           <div style={{ fontWeight: 700, fontSize: 13.5 }}>{s.firstName} {s.lastName}</div>
           <div className="card-desc" style={{ fontSize: 12 }}>{s.parentLanguage}</div>

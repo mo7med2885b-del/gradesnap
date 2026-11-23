@@ -21,7 +21,8 @@ data class RosterStudent(
     val id: String,
     val firstName: String,
     val lastName: String,
-    val parentLanguage: String
+    val parentLanguage: String,
+    val avatar: String? = null
 ) {
     val fullName get() = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ")
 }
@@ -54,7 +55,8 @@ object TeacherRepo {
                     id = it.id,
                     firstName = it.getString("firstName").orEmpty(),
                     lastName = it.getString("lastName").orEmpty(),
-                    parentLanguage = it.getString("parentLanguage") ?: profile.defaultParentLanguage
+                    parentLanguage = it.getString("parentLanguage") ?: profile.defaultParentLanguage,
+                    avatar = it.getString("avatar")?.takeIf { a -> a.isNotBlank() }
                 )
             }.sortedBy { it.firstName.lowercase() }
         return TeacherClass(profile, students)
@@ -77,11 +79,12 @@ object TeacherRepo {
         )
         val saved = students.mapIndexed { i, s ->
             val id = "s" + (i + 1).toString().padStart(2, '0')
+            val avatar = AVATAR_IDS[i % AVATAR_IDS.size]
             batch.set(
                 db.collection("classes").document(classId).collection("students").document(id),
-                mapOf("firstName" to s.firstName, "lastName" to s.lastName, "parentLanguage" to s.parentLanguage)
+                mapOf("firstName" to s.firstName, "lastName" to s.lastName, "parentLanguage" to s.parentLanguage, "avatar" to avatar)
             )
-            s.copy(id = id)
+            s.copy(id = id, avatar = avatar)
         }
         val full = profile.copy(classId = classId)
         batch.set(

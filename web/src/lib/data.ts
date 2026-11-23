@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
@@ -15,6 +16,7 @@ export interface StudentRecord {
   firstName: string;
   lastName: string;
   parentLanguage: string;
+  avatar?: string;
   quizHistory: Array<{ label: string; pct: number }>;
   skillScores: Record<string, number>;
   recentMistakes: Array<{ id: string; skillCode: string; expected: string; got: string }>;
@@ -64,7 +66,7 @@ const shortDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { d
 
 /** Builds each student's history, skills and recent mistakes from their saved pages. */
 export function deriveStudents(
-  roster: Array<{ id: string; firstName: string; lastName: string; parentLanguage: string }>,
+  roster: Array<{ id: string; firstName: string; lastName: string; parentLanguage: string; avatar?: string }>,
   subs: Submission[]
 ): StudentRecord[] {
   return roster.map((r) => {
@@ -149,4 +151,68 @@ export async function loadSharedReport(token: string): Promise<SharedReport | nu
     audioDataUrl = `data:${d.audioMime || "audio/wav"};base64,${parts.map((p) => (p.data() as { data: string }).data).join("")}`;
   }
   return { firstName: d.firstName, translatedText: d.translatedText, language: d.language, audioDataUrl };
+}
+
+// ---------- Class roster (live) ----------
+
+export interface RosterEntry {
+  id: string;
+  firstName: string;
+  lastName: string;
+  parentLanguage: string;
+  avatar?: string;
+}
+
+export function subscribeStudents(classId: string, cb: (students: RosterEntry[]) => void) {
+  const { db } = getFirebaseServices();
+  return onSnapshot(
+    collection(db, "classes", classId, "students"),
+    (snap) =>
+      cb(
+        snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<RosterEntry, "id">) }))
+          .sort((a, b) => a.firstName.localeCompare(b.firstName))
+      ),
+    () => undefined
+  );
+}
+
+export function saveStudent(classId: string, s: RosterEntry, onError: (e: unknown) => void) {
+  const { db } = getFirebaseServices();
+  void setDoc(
+    doc(db, "classes", classId, "students", s.id),
+    { firstName: s.firstName, lastName: s.lastName, parentLanguage: s.parentLanguage, avatar: s.avatar ?? "" },
+    { merge: true }
+  ).catch(onError);
+}
+
+export function removeStudent(classId: string, id: string, onError: (e: unknown) => void) {
+  const { db } = getFirebaseServices();
+  void deleteDoc(doc(db, "classes", classId, "students", id)).catch(onError);
+}
+
+// ---------- Reports sent to parents (history per student) ----------
+
+export interface ReportRecord {
+  studentId: string;
+  studentName: string;
+  language: string;
+  text: string;
+  shareUrl: string;
+  hasAudio: boolean;
+  createdAt: number;
+}
+
+export function saveReportRecord(classId: string, r: ReportRecord, onError: (e: unknown) => void) {
+  const { db } = getFirebaseServices();
+  void setDoc(doc(collection(db, "classes", classId, "reports")), r).catch(onError);
+}
+
+export function subscribeReports(classId: string, cb: (r: ReportRecord[]) => void) {
+  const { db } = getFirebaseServices();
+  return onSnapshot(
+    query(collection(db, "classes", classId, "reports")),
+    (snap) => cb(snap.docs.map((d) => d.data() as ReportRecord).sort((a, b) => b.createdAt - a.createdAt)),
+    () => cb([])
+  );
 }
