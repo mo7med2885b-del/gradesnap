@@ -584,6 +584,10 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                 }
                             }
                         } else {
+                            val trend = subs.sortedBy { (it["gradedAt"] as? Number)?.toLong() ?: 0L }
+                                .mapNotNull { (it["pct"] as? Number)?.toInt() }
+                                .chunked(maxOf(1, roster.size.coerceAtLeast(1) / 2)).map { it.average().toInt() }
+                            if (trend.isNotEmpty()) ClassTrendCard(trend)
                             Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {

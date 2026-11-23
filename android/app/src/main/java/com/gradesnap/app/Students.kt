@@ -247,6 +247,8 @@ fun StudentsScreen(
 ) {
     var filter by remember { mutableStateOf(Filter.ALL) }
     var openId by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var sortBy by remember { mutableStateOf(0) } // 0 priority, 1 A-Z, 2 score
 
     fun inFilter(s: StudentSummary, f: Filter) = when (f) {
         Filter.ALL -> true
@@ -255,7 +257,12 @@ fun StudentsScreen(
         Filter.NEW -> perfOf(s).status == Status.NEW
     }
     val rank = mapOf(Status.HELP to 0, Status.DOWN to 1, Status.NEW to 2, Status.STEADY to 3, Status.UP to 4)
-    val shown = roster.filter { inFilter(it, filter) }.sortedWith(compareBy({ rank[perfOf(it).status] }, { perfOf(it).latest ?: 101 }))
+    val base = roster.filter { inFilter(it, filter) && it.name.contains(query.trim(), ignoreCase = true) }
+    val shown = when (sortBy) {
+        1 -> base.sortedBy { it.name.lowercase() }
+        2 -> base.sortedByDescending { perfOf(it).latest ?: -1 }
+        else -> base.sortedWith(compareBy({ rank[perfOf(it).status] }, { perfOf(it).latest ?: 101 }))
+    }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -268,6 +275,21 @@ fun StudentsScreen(
                 Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Add", fontWeight = FontWeight.Bold)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                shape = SPill, modifier = Modifier.weight(1f),
+                colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White, unfocusedBorderColor = Color.Transparent, focusedBorderColor = SInk)
+            )
+            Surface(shape = SPill, color = Color.White, modifier = Modifier.clickable { sortBy = (sortBy + 1) % 3 }) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.SwapVert, contentDescription = null, tint = SInk, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(listOf("Priority", "A–Z", "Score")[sortBy], fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = SInk)
+                }
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -499,3 +521,29 @@ fun StudentDialog(
 
 @Suppress("unused")
 private val keepCircle = CircleShape
+
+/** Class progress over time: average score of each grading round (same idea as the web Overview chart). */
+@Composable
+fun ClassTrendCard(points: List<Int>, modifier: Modifier = Modifier) {
+    Surface(shape = RoundedCornerShape(24.dp), color = Color.White, modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Class progress", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = SInk, modifier = Modifier.weight(1f))
+                Text("${points.last()}%", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = SInk)
+            }
+            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(90.dp)) {
+                val n = points.size
+                if (n < 2) return@Canvas
+                val step = size.width / (n - 1)
+                val path = androidx.compose.ui.graphics.Path()
+                points.forEachIndexed { i, v ->
+                    val x = i * step; val y = size.height * (1f - v.coerceIn(0, 100) / 100f)
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(path, Color(0xFF2F6F4F), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 6f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                points.forEachIndexed { i, v -> drawCircle(Color(0xFF2F6F4F), 8f, androidx.compose.ui.geometry.Offset(i * step, size.height * (1f - v.coerceIn(0, 100) / 100f))) }
+            }
+            if (points.size < 2) Text("Grade more papers to see the trend.", fontSize = 12.5.sp, color = SMuted)
+        }
+    }
+}
