@@ -140,6 +140,7 @@ private data class BatchItem(
     val startedAt: Long? = null
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) {
     val ctx = LocalContext.current
@@ -208,6 +209,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var batch by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
     var selectedBatchIndex by remember { mutableStateOf<Int?>(null) }
+    var sheetIndex by remember { mutableStateOf<Int?>(null) }
     // Which student each graded page belongs to (key = batch index, or -1 for a single page).
     // Filled from the name on the page when it matches the roster; the teacher can always change it.
     var assignedStudent by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
@@ -423,6 +425,33 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             onSave = { first, last, lang, avatar, _ -> saveStudentDoc(editing, first, last, lang, avatar); studentDialog = false; editing = null },
             onDismiss = { studentDialog = false; editing = null }
         )
+    }
+
+    // Tapping a graded page opens its answers.
+    val sheetItem = batch.firstOrNull { it.index == sheetIndex }
+    val sheetResult = sheetItem?.result
+    if (sheetItem != null && sheetResult != null) {
+        ModalBottomSheet(onDismissRequest = { sheetIndex = null }, containerColor = Color.White) {
+            Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(studentFor(sheetItem.index, sheetResult)?.name ?: "Page ${sheetItem.index + 1}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                        Text(if (sheetResult.engine == "on-device") "Graded on this phone" else "Graded in the cloud", fontSize = 12.5.sp, color = InkMuted)
+                    }
+                    Text("${sheetResult.score}/${sheetResult.maxScore}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                }
+                sheetResult.payload.answers.forEach { a ->
+                    val exp = grader.defaultKey.firstOrNull { it.id == a.id }?.answer
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (a.correct) EmeraldSoft else WarnBg).padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${a.id} · ${a.studentAnswer.ifBlank { "blank" }}" + if (!a.correct && exp != null) "  (expected $exp)" else "", fontSize = 13.5.sp, color = InkDark, modifier = Modifier.weight(1f))
+                        Icon(if (a.correct) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel, contentDescription = null, tint = if (a.correct) EmeraldTeal else Color(0xFFB42318), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
     }
 
     val bgBrush = Brush.verticalGradient(colors = listOf(PageBlue, Color(0xFFEFF5FC)))
@@ -647,6 +676,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                             onDevice = nanoStatus.startsWith("AVAILABLE"),
                             busy = busy,
                             onSelect = { item ->
+                                sheetIndex = item.index
                                 if (item.index != selectedBatchIndex) {
                                     result = item.result
                                     overrides = emptyMap()

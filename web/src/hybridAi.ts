@@ -7,7 +7,7 @@ import {
   type GenerateContentResult,
   type InlineDataPart,
 } from "firebase/ai";
-import { getCachedRuntimeConfig, getFirebaseServices } from "./firebase";
+import { getCachedRuntimeConfig, getFirebaseServices, useBackupCloudModel } from "./firebase";
 import sampleData from "../../shared/sample-class/sample-assignment.json";
 
 /** exact = number/word/fraction · choice = multiple choice letter · rating = scale, not graded · open = free text, judged in cloud */
@@ -216,6 +216,8 @@ export async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> 
     } catch (e) {
       last = e;
       if (!isTransient(e) || i === tries - 1) throw e;
+      // Overloaded: switch to the backup model for the next attempts (and the next few minutes).
+      useBackupCloudModel("gemini-3.8-flash");
       await new Promise((r) => setTimeout(r, 1200 * (i + 1) + Math.random() * 600));
     }
   }

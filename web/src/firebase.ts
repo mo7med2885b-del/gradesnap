@@ -136,7 +136,14 @@ export async function loadRuntimeConfig(): Promise<RuntimeConfig> {
   return cachedRuntimeConfig;
 }
 
+// When the main cloud model is overloaded, calls temporarily use a backup model.
+let modelOverride: { model: string; until: number } | null = null;
+export function useBackupCloudModel(model: string, minutes = 5) {
+  modelOverride = { model, until: Date.now() + minutes * 60_000 };
+}
+
 export function getCachedRuntimeConfig(): RuntimeConfig {
+  if (modelOverride && Date.now() < modelOverride.until) return { ...cachedRuntimeConfig, cloudModel: modelOverride.model };
   return cachedRuntimeConfig;
 }
 
