@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,8 +44,14 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.firestore
 import com.google.firebase.remoteconfig.remoteConfig
 import com.google.firebase.remoteconfig.remoteConfigSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private val InkDark = Color(0xFF111827)
@@ -91,6 +98,15 @@ class MainActivity : ComponentActivity() {
 
 private enum class AppTab { HOME, SNAP, STUDENTS, ENGINE }
 
+/** One page in a multi-photo grading batch. */
+private data class BatchItem(
+    val index: Int,
+    val status: String, // Queued | Grading | Done | Failed
+    val result: GradeResult? = null,
+    val error: String? = null,
+    val saved: Boolean = false
+)
+
 @Composable
 fun GradeSnapAppScreen() {
     val ctx = LocalContext.current
@@ -110,6 +126,21 @@ fun GradeSnapAppScreen() {
     var cloudCount by remember { mutableIntStateOf(0) }
     var roster by remember { mutableStateOf(SAMPLE_ROSTER) }
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var batch by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var selectedBatchIndex by remember { mutableStateOf<Int?>(null) }
+    // Which student each graded page belongs to (key = batch index, or -1 for a single page).
+    // Filled from the name on the page when it matches the roster; the teacher can always change it.
+    var assignedStudent by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var pickerOpen by remember { mutableStateOf(false) }
+
+    fun matchByName(name: String): StudentSummary? {
+        val first = name.trim().split(" ").firstOrNull()?.takeIf { it.length >= 2 } ?: return null
+        return roster.firstOrNull { it.name.split(" ").first().equals(first, ignoreCase = true) }
+    }
+
+    fun studentFor(key: Int, r: GradeResult?): StudentSummary? =
+        assignedStudent[key]?.let { id -> roster.firstOrNull { it.id == id } }
+            ?: r?.let { matchByName(it.payload.studentName) }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -145,6 +176,8 @@ fun GradeSnapAppScreen() {
             errorMsg = null
             syncMsg = null
             overrides = emptyMap()
+            selectedBatchIndex = null
+            assignedStudent = assignedStudent - (-1)
             runCatching { grader.gradeBitmap(bmp) }
                 .onSuccess { res ->
                     result = res
@@ -153,6 +186,49 @@ fun GradeSnapAppScreen() {
                 }
                 .onFailure { errorMsg = it.message ?: it.toString() }
             busy = false
+        }
+    }
+
+    fun updateBatch(i: Int, f: (BatchItem) -> BatchItem) {
+        batch = batch.map { if (it.index == i) f(it) else it }
+    }
+
+    /**
+     * Grades many photos. Nano takes one image per request and the phone has one Nano,
+     * so on-device pages run one after another; cloud pages run up to 4 at a time.
+     */
+    fun gradeMany(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            busy = true
+            errorMsg = null
+            syncMsg = null
+            overrides = emptyMap()
+            result = null
+            selectedBatchIndex = null
+            assignedStudent = emptyMap()
+            batch = uris.indices.map { BatchItem(it, "Queued") }
+            val parallel = if (nanoStatus.startsWith("AVAILABLE")) 1 else 4
+            val gate = Semaphore(parallel)
+            uris.mapIndexed { i, uri ->
+                async {
+                    gate.withPermit {
+                        updateBatch(i) { it.copy(status = "Grading") }
+                        runCatching {
+                            val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
+                            grader.gradeBitmap(bmp)
+                        }.onSuccess { res ->
+                            if (res.engine == "on-device") onDeviceCount++ else cloudCount++
+                            updateBatch(i) { it.copy(status = "Done", result = res) }
+                            if (result == null) { result = res; selectedBatchIndex = i }
+                        }.onFailure { e ->
+                            updateBatch(i) { it.copy(status = "Failed", error = e.message ?: e.toString()) }
+                        }
+                    }
+                }
+            }.awaitAll()
+            busy = false
+            activeTab = AppTab.SNAP
         }
     }
 
@@ -189,21 +265,35 @@ fun GradeSnapAppScreen() {
         else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
+    // Pick as many worksheet photos as you like; one photo grades straight away, several become a batch.
     val galleryLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            runCatching { decodeUri(uri) }
-                .onSuccess { gradeBitmap(it) }
-                .onFailure { errorMsg = "Could not open image: ${it.message}" }
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        when {
+            uris.size == 1 -> {
+                batch = emptyList()
+                runCatching { decodeUri(uris[0]) }
+                    .onSuccess { gradeBitmap(it) }
+                    .onFailure { errorMsg = "Could not open image: ${it.message}" }
+            }
+            uris.size > 1 -> gradeMany(uris)
         }
     }
 
-    fun saveSubmissionToFirestore(r: GradeResult) {
+    /** Returns false (and shows why) when the page has no student yet. */
+    fun saveSubmissionToFirestore(
+        r: GradeResult,
+        answerOverrides: Map<String, Boolean> = overrides,
+        key: Int = selectedBatchIndex ?: -1
+    ): Boolean {
+        val matched = studentFor(key, r) ?: run {
+            errorMsg = "Choose which student this page belongs to, then save."
+            return false
+        }
         scope.launch {
             val uid = Firebase.auth.currentUser?.uid ?: "guest"
             val finalAnswers = r.payload.answers.map { a ->
-                val corr = overrides[a.id] ?: a.correct
+                val corr = answerOverrides[a.id] ?: a.correct
                 mapOf(
                     "id" to a.id,
                     "studentAnswer" to a.studentAnswer,
@@ -213,10 +303,6 @@ fun GradeSnapAppScreen() {
             }
             val finalScore = finalAnswers.count { it["correct"] == true }
             val pct = (finalScore * 100) / maxOf(1, r.maxScore)
-            val matched = roster.firstOrNull {
-                r.payload.studentName.isNotBlank() &&
-                    it.name.contains(r.payload.studentName.split(" ").first(), ignoreCase = true)
-            } ?: roster.first()
 
             roster = roster.map { if (it.id == matched.id) it.copy(scorePct = pct) else it }
 
@@ -237,6 +323,7 @@ fun GradeSnapAppScreen() {
             }
             syncMsg = "Saved ${matched.name} ($finalScore/${r.maxScore}) to Firestore offline cache"
         }
+        return true
     }
 
     val bgBrush = Brush.verticalGradient(
@@ -396,7 +483,105 @@ fun GradeSnapAppScreen() {
                         }
                     }
 
-                    if (result == null && !busy) {
+                    if (batch.size > 1) {
+                        val done = batch.count { it.status == "Done" }
+                        val local = batch.count { it.result?.engine == "on-device" }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = SurfaceWhite,
+                            border = BorderStroke(1.dp, Hairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Batch: $done of ${batch.size} graded", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = InkDark)
+                                        Text(
+                                            "$local on-device · ${done - local} cloud · " +
+                                                if (nanoStatus.startsWith("AVAILABLE")) "one at a time on Nano" else "4 at a time in cloud",
+                                            fontSize = 12.sp, color = InkMuted
+                                        )
+                                    }
+                                    if (!busy && done > 0 && batch.any { it.result != null && !it.saved }) {
+                                        Button(
+                                            onClick = {
+                                                var savedNow = 0
+                                                var missing = 0
+                                                batch.filter { it.result != null && !it.saved }.forEach { item ->
+                                                    if (studentFor(item.index, item.result) == null) { missing++; return@forEach }
+                                                    val ov = if (item.index == selectedBatchIndex) overrides else emptyMap()
+                                                    if (saveSubmissionToFirestore(item.result!!, ov, item.index)) {
+                                                        updateBatch(item.index) { it.copy(saved = true) }
+                                                        savedNow++
+                                                    }
+                                                }
+                                                syncMsg = "Saved $savedNow worksheets (they sync when online)"
+                                                errorMsg = if (missing > 0) "$missing page(s) need a student: tap them in the list and choose." else null
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal)
+                                        ) {
+                                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Save all")
+                                        }
+                                    }
+                                }
+                                Column(
+                                    Modifier.heightIn(max = 190.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    batch.forEach { item ->
+                                        val r = item.result
+                                        val selected = item.index == selectedBatchIndex
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (selected) SteelSoft else Color(0xFFF7F9FC))
+                                                .clickable(enabled = r != null) {
+                                                    if (r != null && item.index != selectedBatchIndex) {
+                                                        result = r
+                                                        overrides = emptyMap()
+                                                        selectedBatchIndex = item.index
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            when (item.status) {
+                                                "Done" -> Icon(
+                                                    if (r?.engine == "on-device") Icons.Rounded.Memory else Icons.Rounded.Cloud,
+                                                    contentDescription = r?.engine, tint = if (r?.engine == "on-device") EmeraldTeal else SteelBlue,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                "Grading" -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = SteelBlue)
+                                                "Failed" -> Icon(Icons.Rounded.ErrorOutline, contentDescription = "Failed", tint = Color(0xFFB42318), modifier = Modifier.size(16.dp))
+                                                else -> Icon(Icons.Rounded.Schedule, contentDescription = "Queued", tint = InkMuted, modifier = Modifier.size(16.dp))
+                                            }
+                                            Text(
+                                                studentFor(item.index, r)?.name
+                                                    ?: if (r != null) "Page ${item.index + 1} · choose student" else "Page ${item.index + 1}",
+                                                fontSize = 13.sp, color = InkDark, fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                when {
+                                                    r != null -> "${r.score}/${r.maxScore}" + if (item.saved) " · saved" else ""
+                                                    item.status == "Failed" -> "failed"
+                                                    else -> item.status.lowercase()
+                                                },
+                                                fontSize = 12.5.sp, color = InkMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (result == null && !busy && batch.isEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = SurfaceWhite,
@@ -413,7 +598,7 @@ fun GradeSnapAppScreen() {
                                 Text("Ready to Grade", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Tap the gallery icon to test the 10 sample worksheets in GradeSnapSamples, or tap the emerald camera button to snap paper.",
+                                    "Tap the gallery icon and select one or many worksheets (try all 10 in GradeSnapSamples), or tap the camera to snap paper.",
                                     fontSize = 13.sp,
                                     color = InkMuted
                                 )
@@ -463,9 +648,49 @@ fun GradeSnapAppScreen() {
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
-                                        Text(r.payload.studentName.ifBlank { "Student name unreadable" }, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkDark)
-                                        Text("Tap any row to override score", fontSize = 11.5.sp, color = InkMuted)
+                                    val key = selectedBatchIndex ?: -1
+                                    val student = studentFor(key, r)
+                                    Column(Modifier.weight(1f)) {
+                                        Box {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (student == null) WarnBg else SteelSoft)
+                                                    .clickable { pickerOpen = true }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Person, contentDescription = null, tint = if (student == null) WarnText else SteelBlue, modifier = Modifier.size(16.dp))
+                                                Text(
+                                                    student?.name ?: "Choose student",
+                                                    fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                                                    color = if (student == null) WarnText else InkDark
+                                                )
+                                                Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Change student", tint = InkMuted, modifier = Modifier.size(18.dp))
+                                            }
+                                            DropdownMenu(expanded = pickerOpen, onDismissRequest = { pickerOpen = false }) {
+                                                roster.forEach { s ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(s.name) },
+                                                        onClick = {
+                                                            assignedStudent = assignedStudent + (key to s.id)
+                                                            pickerOpen = false
+                                                            errorMsg = null
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            when {
+                                                assignedStudent[key] != null -> "Chosen by you · tap a row to override a mark"
+                                                r.payload.studentName.isNotBlank() && student != null -> "Name read from page · tap to change"
+                                                r.payload.studentName.isNotBlank() -> "Page says \"${r.payload.studentName}\" · not in roster, choose"
+                                                else -> "No name on page · choose the student"
+                                            },
+                                            fontSize = 11.5.sp, color = InkMuted
+                                        )
                                     }
                                     Button(
                                         onClick = { saveSubmissionToFirestore(r) },

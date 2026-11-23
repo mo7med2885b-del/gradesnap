@@ -7,6 +7,11 @@ service cloud.firestore {
 
     match /teachers/{uid} {
       allow read, write: if isSignedIn() && request.auth.uid == uid;
+
+      // Graded submissions saved from the Android app.
+      match /{document=**} {
+        allow read, write: if isSignedIn() && request.auth.uid == uid;
+      }
     }
 
     match /classes/{classId} {
@@ -14,8 +19,11 @@ service cloud.firestore {
       allow read, update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
 
       match /{subcollection=**} {
-        allow read, write: if isSignedIn() &&
+        allow read: if isSignedIn() &&
           get(/databases/$(database)/documents/classes/$(classId)).data.ownerUid == request.auth.uid;
+        // getAfter: the class and its students are created in one batch during onboarding.
+        allow write: if isSignedIn() &&
+          getAfter(/databases/$(database)/documents/classes/$(classId)).data.ownerUid == request.auth.uid;
       }
     }
 
