@@ -9,12 +9,19 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+val TYPE_LABELS = linkedMapOf("exact" to "Short", "choice" to "Choice", "rating" to "Rating", "open" to "Open")
 
 /** Edit the teacher's answer key: any number of questions, one answer each. Same idea as the web "Answer key" editor. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -32,7 +39,18 @@ fun AnswerKeySheet(key: List<KeyItem>, onChange: (List<KeyItem>) -> Unit, onDism
             LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(key, key = { _, k -> k.id }) { i, k ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Q${k.id}", fontWeight = FontWeight.Bold, color = Color(0xFF6B7280), modifier = Modifier.width(40.dp))
+                        Text("Q${k.id}", fontWeight = FontWeight.Bold, color = Color(0xFF6B7280), modifier = Modifier.width(34.dp))
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFFF5F7FB), modifier = Modifier.clickable { menu = true }) {
+                                Text(TYPE_LABELS[k.type] ?: "Short", Modifier.padding(horizontal = 10.dp, vertical = 8.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F1115))
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                TYPE_LABELS.forEach { (t, label) ->
+                                    DropdownMenuItem(text = { Text(label) }, onClick = { onChange(key.toMutableList().also { it[i] = k.copy(type = t) }); menu = false })
+                                }
+                            }
+                        }
                         OutlinedTextField(
                             value = k.answer, onValueChange = { v -> onChange(key.toMutableList().also { it[i] = k.copy(answer = v) }) },
                             singleLine = true, placeholder = { Text("Answer") }, shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)

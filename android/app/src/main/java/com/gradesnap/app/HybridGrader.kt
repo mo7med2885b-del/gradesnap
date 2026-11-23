@@ -26,7 +26,11 @@ data class GradedAnswer(
     val id: String,
     val studentAnswer: String = "",
     val correct: Boolean = false,
-    val confidence: String = "low"
+    val confidence: String = "low",
+    val type: String = "exact",
+    val graded: Boolean = true,
+    val judgement: String = "",
+    val feedback: String = ""
 )
 
 @Serializable
@@ -45,7 +49,7 @@ data class GradeResult(
     val escalation: String? = null
 )
 
-data class KeyItem(val id: String, val answer: String, val points: Int = 1, val skill: String = "GEN")
+data class KeyItem(val id: String, val answer: String, val points: Int = 1, val skill: String = "GEN", val type: String = "exact")
 
 @OptIn(PublicPreviewAPI::class)
 class HybridGrader(
@@ -154,9 +158,10 @@ class HybridGrader(
             You are a careful teaching assistant looking at a photo of a student's handwritten worksheet.
             Look at the whole page and work out what is on it: the student's name, how many questions there are,
             and what kind each one is (number, fraction, decimal, word, multiple-choice letter, rating, sentence...).
-            The teacher's answer key covers questions: ${key.joinToString(", ") { it.id }}. The page may have more or fewer.
+            The teacher's answer key covers questions: ${key.joinToString(", ") { "${it.id} (${describeType(it.type)})" }}. The page may have more or fewer.
             For EVERY question you can see, copy the student's answer exactly as written. Do not correct it and do not grade it.
             If an answer is blank or you can't read it, use "" with confidence "low".
+            ${if (key.any { it.type == "open" }) "For open-answer questions also add \"judgement\": \"correct\", \"partial\" or \"incorrect\" and a one-sentence \"feedback\", comparing the student's answer with the model answer: " + key.filter { it.type == "open" }.joinToString("; ") { "Q${it.id}: ${it.answer}" } else ""}
             Reply with JSON only, in this shape:
             {"studentName": "...", "questionCount": 10, "answers": [{"id": "1", "studentAnswer": "...", "confidence": "high|medium|low"}]}
         """.trimIndent()
@@ -169,12 +174,14 @@ class HybridGrader(
         }
 
         val start = System.currentTimeMillis()
-        var response = if (forceCloud) generateCloud(input) else runWithBusyRetry(input)
+        val hasOpen = key.any { it.type == "open" }
+        val toCloud = forceCloud || hasOpen
+        var response = if (toCloud) generateCloud(input) else runWithBusyRetry(input)
         var escalation: String? = null
 
         var read = parseReadTolerant(response.text ?: "{}")
         // Nano is fast and free but sometimes misses an answer. Two or more unclear answers: read the page again in the cloud.
-        if (!forceCloud && response.inferenceSource == InferenceSource.ON_DEVICE) {
+        if (!toCloud && response.inferenceSource == InferenceSource.ON_DEVICE) {
             val byId = read.answers.associateBy { it.id.trim() }
             val unclear = key.count { k -> byId[k.id]?.studentAnswer.isNullOrBlank() || byId[k.id]?.confidence == "low" }
             if (unclear >= 2) {
@@ -190,21 +197,31 @@ class HybridGrader(
 
         // Deterministic grading in code: compare what was read with the answer key.
         val readById = read.answers.associateBy { it.id.trim() }
+        var awardedTotal = 0.0
         val payload = GradePagePayload(
             studentName = read.studentName,
             answers = key.map { k ->
                 val a = readById[k.id]
                 val written = a?.studentAnswer?.trim().orEmpty()
-                GradedAnswer(
-                    id = k.id,
-                    studentAnswer = written,
-                    correct = isAnswerCorrect(written, k.answer),
-                    confidence = if (written.isEmpty()) "low" else (a?.confidence ?: "medium")
-                )
+                val conf = if (written.isEmpty()) "low" else (a?.confidence ?: "medium")
+                when (k.type) {
+                    "rating" -> GradedAnswer(k.id, written, false, conf, type = "rating", graded = false)
+                    "open" -> {
+                        val j = a?.judgement?.lowercase().orEmpty().ifBlank { "incorrect" }
+                        val pts = if (written.isEmpty()) 0.0 else when (j) { "correct" -> k.points.toDouble(); "partial" -> k.points / 2.0; else -> 0.0 }
+                        awardedTotal += pts
+                        GradedAnswer(k.id, written, j == "correct" && written.isNotEmpty(), conf, type = "open", judgement = j, feedback = a?.feedback.orEmpty())
+                    }
+                    else -> {
+                        val ok = if (k.type == "choice") written.isNotEmpty() && normalizeChoice(written) == normalizeChoice(k.answer) else isAnswerCorrect(written, k.answer)
+                        if (ok) awardedTotal += k.points
+                        GradedAnswer(k.id, written, ok, conf, type = k.type)
+                    }
+                }
             }
         )
-        val maxScore = key.sumOf { it.points }
-        val score = payload.answers.zip(key).sumOf { (a, k) -> if (a.correct) k.points else 0 }
+        val maxScore = key.filter { it.type != "rating" }.sumOf { it.points }
+        val score = kotlin.math.round(awardedTotal).toInt()
 
         val engine = if (response.inferenceSource == InferenceSource.ON_DEVICE) "on-device" else "cloud"
         Log.i("GradeSnapSpike", "engine=$engine latency=${latencyMs}ms score=$score/$maxScore esc=$escalation")
@@ -266,7 +283,9 @@ class HybridGrader(
             GradedAnswer(
                 id = id,
                 studentAnswer = o.str("studentAnswer", "student_answer", "answer", "response", "value").orEmpty(),
-                confidence = o.str("confidence")?.lowercase()?.takeIf { it in setOf("high", "medium", "low") } ?: "medium"
+                confidence = o.str("confidence")?.lowercase()?.takeIf { it in setOf("high", "medium", "low") } ?: "medium",
+                judgement = o.str("judgement", "judgment")?.lowercase().orEmpty(),
+                feedback = o.str("feedback").orEmpty()
             )
         }
         return GradePagePayload(studentName = name, answers = answers)
@@ -277,6 +296,15 @@ class HybridGrader(
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
         return if (start >= 0 && end > start) text.substring(start, end + 1) else text
+    }
+
+    private fun normalizeChoice(s: String) = s.replace(Regex("[\\s().:]"), "").uppercase()
+
+    private fun describeType(t: String) = when (t) {
+        "choice" -> "multiple choice, copy the letter"
+        "rating" -> "rating scale, copy the number or option chosen"
+        "open" -> "open answer, copy the full written answer"
+        else -> "short answer"
     }
 
     private fun normalizeAnswer(s: String) =
