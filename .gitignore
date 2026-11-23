@@ -34,3 +34,8 @@ android/.cxx/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Firebase emulator logs
+firestore-debug.log
+firebase-debug.log
+ui-debug.log

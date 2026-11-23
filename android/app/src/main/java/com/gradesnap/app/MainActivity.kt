@@ -108,9 +108,42 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MaterialTheme {
-                GradeSnapAppScreen()
+                AppRoot()
             }
         }
+    }
+}
+
+private sealed interface Gate {
+    data object Loading : Gate
+    data object SignedOut : Gate
+    data object Sample : Gate
+    data class NeedsSetup(val email: String?) : Gate
+    data class Ready(val data: TeacherClass) : Gate
+}
+
+/** Same gate as the web Root.tsx: onboarding, sample class, or the teacher's own class from Firestore. */
+@Composable
+private fun AppRoot() {
+    var gate by remember { mutableStateOf<Gate>(Gate.Loading) }
+    LaunchedEffect(Unit) {
+        val user = Firebase.auth.currentUser
+        gate = when {
+            user == null -> Gate.SignedOut
+            user.isAnonymous -> Gate.Sample
+            else -> runCatching { TeacherRepo.load(user.uid) }.getOrNull()
+                ?.let { Gate.Ready(it) } ?: Gate.NeedsSetup(user.email)
+        }
+    }
+    val signOut = { Firebase.auth.signOut(); gate = Gate.SignedOut }
+    when (val g = gate) {
+        Gate.Loading -> Box(Modifier.fillMaxSize().background(PageBlue), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = InkDark)
+        }
+        Gate.SignedOut -> OnboardingScreen(null, onFinished = { gate = Gate.Ready(it) }, onSampleClass = { gate = Gate.Sample })
+        is Gate.NeedsSetup -> OnboardingScreen(g.email ?: "", onFinished = { gate = Gate.Ready(it) }, onSampleClass = { gate = Gate.Sample })
+        Gate.Sample -> GradeSnapAppScreen(null, signOut)
+        is Gate.Ready -> GradeSnapAppScreen(g.data, signOut)
     }
 }
 
@@ -128,7 +161,7 @@ private data class BatchItem(
 )
 
 @Composable
-fun GradeSnapAppScreen() {
+private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -144,7 +177,13 @@ fun GradeSnapAppScreen() {
     var overrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var onDeviceCount by remember { mutableIntStateOf(0) }
     var cloudCount by remember { mutableIntStateOf(0) }
-    var roster by remember { mutableStateOf(SAMPLE_ROSTER) }
+    // A real teacher's class comes from Firestore (same docs as the web); new students have no score yet (-1).
+    var roster by remember {
+        mutableStateOf(
+            classData?.students?.map { StudentSummary(it.id, it.fullName, it.parentLanguage, -1) } ?: SAMPLE_ROSTER
+        )
+    }
+    val classTitle = classData?.profile?.className ?: "Grade 5 Maths · Room 3"
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var batch by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
     var selectedBatchIndex by remember { mutableStateOf<Int?>(null) }
@@ -163,11 +202,7 @@ fun GradeSnapAppScreen() {
             ?: r?.let { matchByName(it.payload.studentName) }
 
     LaunchedEffect(Unit) {
-        runCatching {
-            if (Firebase.auth.currentUser == null) {
-                Firebase.auth.signInAnonymously().await()
-            }
-        }
+        // Sign-in now happens in onboarding (AppRoot); this screen always has a user.
         runCatching {
             val rc = Firebase.remoteConfig
             rc.setConfigSettingsAsync(remoteConfigSettings { minimumFetchIntervalInSeconds = 10 }).await()
@@ -375,7 +410,7 @@ fun GradeSnapAppScreen() {
                     )
                     Column {
                         Text("GradeSnap", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
-                        Text("Grade 5 Maths · Room 3", fontSize = 12.sp, color = InkMuted)
+                        Text(classTitle, fontSize = 12.sp, color = InkMuted, maxLines = 1)
                     }
                 }
 
@@ -408,8 +443,9 @@ fun GradeSnapAppScreen() {
             when (activeTab) {
                 AppTab.HOME -> {
                     // Same sections as the web "Class Overview", stacked for a phone.
-                    val classAvg = roster.map { it.scorePct }.average().toInt()
-                    val needHelp = roster.filter { it.scorePct < 70 }.sortedBy { it.scorePct }
+                    val graded = roster.filter { it.scorePct >= 0 }
+                    val classAvg = if (graded.isEmpty()) 0 else graded.map { it.scorePct }.average().toInt()
+                    val needHelp = graded.filter { it.scorePct < 70 }.sortedBy { it.scorePct }
                     Column(
                         Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -775,6 +811,27 @@ fun GradeSnapAppScreen() {
 
                 AppTab.ENGINE -> {
                     Text("Hybrid Engine", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                    Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(classData?.profile?.displayName ?: "Sample class", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    if (classData != null) "${Firebase.auth.currentUser?.email ?: ""} · same class on the web"
+                                    else "Guest session · nothing is saved to an account",
+                                    color = Color(0xFFA1A1AA), fontSize = 12.sp
+                                )
+                            }
+                            Button(
+                                onClick = onSignOut, shape = PillShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = Cream, contentColor = Frame),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(if (classData != null) "Sign out" else "Leave", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                     Surface(
                         shape = CardShape,
                         color = SurfaceWhite,
@@ -879,11 +936,12 @@ private fun StudentRow(s: StudentSummary, selected: Boolean = false, onClick: ()
             Text(s.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = InkDark)
             Text("Parent: ${s.parentLang}", fontSize = 12.sp, color = InkMuted)
         }
-        Surface(shape = PillShape, color = if (s.scorePct >= 70) EmeraldSoft else WarnBg) {
+        val ungraded = s.scorePct < 0
+        Surface(shape = PillShape, color = when { ungraded -> SurfaceWhite; s.scorePct >= 70 -> EmeraldSoft; else -> WarnBg }) {
             Text(
-                "${s.scorePct}%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                if (ungraded) "New" else "${s.scorePct}%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 fontWeight = FontWeight.Bold, fontSize = 12.5.sp,
-                color = if (s.scorePct >= 70) EmeraldTeal else WarnText
+                color = when { ungraded -> InkMuted; s.scorePct >= 70 -> EmeraldTeal; else -> WarnText }
             )
         }
     }
