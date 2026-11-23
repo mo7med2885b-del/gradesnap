@@ -421,7 +421,7 @@ fun SummaryScreen(roster: List<StudentSummary>, cloudModel: String, modifier: Mo
                     Text("Common mistakes", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = RInk)
                     common.forEach { (q, p, n) ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RWarn).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("$q · $p", fontSize = 13.sp, color = RInk, modifier = Modifier.weight(1f))
+                            Text("Q${q.removePrefix("Q")} · $p", fontSize = 13.sp, color = RInk, modifier = Modifier.weight(1f))
                             Text("$n", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF8A4B08))
                         }
                     }
