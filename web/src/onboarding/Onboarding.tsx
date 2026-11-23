@@ -21,7 +21,6 @@ import {
   Mail,
   Plus,
   School,
-  Sparkles,
   Trash2,
   UserRound,
   Users,
@@ -285,7 +284,7 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
               </p>
 
               <button className="ob-btn ob-btn-ghost" onClick={onSample} disabled={busy}>
-                <Sparkles size={16} /> Try a sample class, no sign-up
+                <GraduationCap size={16} /> Try a sample class, no sign-up
               </button>
             </>
           )}

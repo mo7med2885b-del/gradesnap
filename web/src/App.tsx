@@ -23,7 +23,6 @@ import {
   Printer,
   Share2,
   ShieldCheck,
-  Sparkles,
   Trash2,
   TrendingUp,
   Upload,
@@ -546,7 +545,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
             <>
               <section className="hero-card">
                 <div>
-                  <span className="hero-eyebrow"><Sparkles size={13} /> Firebase AI Logic · Hybrid On-Device + Cloud</span>
+                  <span className="hero-eyebrow"><Cpu size={13} /> Firebase AI Logic · Hybrid On-Device + Cloud</span>
                   <h2 className="hero-title">Grade handwritten papers privately on-device. Send voice reports in every parent&apos;s language.</h2>
                   <p className="card-desc" style={{ marginBottom: 16 }}>
                     Works offline on Nano devices ($0, zero photos uploaded) and falls back seamlessly to Cloud Gemini for non-Nano devices, essays, and multilingual parent voice notes.
@@ -804,7 +803,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                       {showKeyEditor ? "Hide Key" : `Edit Key (${answerKey.length})`}
                     </button>
                     <button className="btn btn-emerald" onClick={() => void onTrySampleWorksheet(selectedStudent)} disabled={grading || !isFirebaseConfigured}>
-                      <Sparkles size={14} /> Try {selectedStudent.firstName}&apos;s Sample Sheet
+                      <FileText size={14} /> Try {selectedStudent.firstName}&apos;s Sample Sheet
                     </button>
                   </>
                 )}
@@ -1015,7 +1014,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                   <h2 className="card-title">Cloud Class Summary &amp; Reteach Plan</h2>
                 </div>
                 <button className="btn btn-primary" onClick={onRunClassSummary} disabled={summaryBusy || !isFirebaseConfigured}>
-                  {summaryBusy ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />}
+                  {summaryBusy ? <Loader2 size={15} className="spin" /> : <BarChart3 size={15} />}
                   Analyze Whole Class
                 </button>
               </div>
