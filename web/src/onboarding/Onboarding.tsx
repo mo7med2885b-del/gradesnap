@@ -45,6 +45,7 @@ function friendlyAuthError(err: unknown): string {
     case "auth/user-not-found": return "Email or password is not right.";
     case "auth/weak-password": return "Use a password with at least 6 characters.";
     case "auth/invalid-email": return "That email address doesn't look right.";
+    case "auth/popup-blocked": return "Your browser blocked the sign-in window. Allow pop-ups for this site, then try again.";
     case "auth/popup-closed-by-user":
     case "auth/cancelled-popup-request": return "Google sign-in was closed before it finished.";
     case "auth/operation-not-allowed": return "This sign-in method isn't turned on for GradeSnap yet.";
@@ -114,8 +115,13 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
   const onGoogle = () =>
     run(async () => {
       const { auth } = getFirebaseServices();
-      const cred = await signInWithPopup(auth, new GoogleAuthProvider());
-      afterSignIn(cred.user);
+      const provider = new GoogleAuthProvider();
+      try {
+        const cred = await signInWithPopup(auth, provider);
+        afterSignIn(cred.user);
+      } catch (err) {
+        throw err;
+      }
     });
 
   const onEmail = () =>

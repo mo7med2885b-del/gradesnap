@@ -453,3 +453,15 @@ body {
 .avatar-check { position: absolute; right: 3px; bottom: 3px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--frame); color: #fff; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
 @media (max-width: 560px) { .modal-grid { grid-template-columns: 1fr; } .span2 { grid-column: auto; } .avatar-pick { grid-template-columns: repeat(5, 1fr); } .sd-kpis { grid-template-columns: repeat(2, 1fr); } }
+
+/* ---------- Contrast fixes: light boxes inside the dark hero card must use dark text ---------- */
+.hero-card .report-box { background: #fff; color: var(--text); }
+.hero-card .report-box.skeleton { color: var(--text-muted); }
+.hero-card .answer-row, .hero-card .share-row { color: var(--text); }
+.hero-card .share-row .btn-secondary { background: var(--sky); color: var(--steel); border-color: transparent; }
+.hero-card .share-row .btn-secondary:hover:not(:disabled) { background: #cfe2f8; }
+.hero-card .select { background: #fff; color: var(--text); }
+.hero-card .card-header, .hero-card .card-title { color: #fff; }
+.hero-card .pill { background: var(--sky); color: var(--steel); }
+.hero-card .pill-local { background: var(--mint); color: #14532d; }
+.hero-card audio { border-radius: 999px; background: #fff; }

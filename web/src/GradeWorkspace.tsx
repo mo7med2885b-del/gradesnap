@@ -62,9 +62,11 @@ interface Props {
 
 /** Finds the one roster student whose first name appears in the name read from the page. */
 function matchStudent(name: string | undefined, students: Props["students"]): string | undefined {
-  const n = (name ?? "").trim().toLowerCase();
+  // Ignore accents and case, so "Chloé" on the page matches "Chloe" in the class.
+  const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  const n = plain(name ?? "");
   if (n.length < 2) return undefined;
-  const hits = students.filter((s) => s.firstName.length >= 2 && n.includes(s.firstName.toLowerCase()));
+  const hits = students.filter((s) => s.firstName.length >= 2 && n.includes(plain(s.firstName)));
   return hits.length === 1 ? hits[0].id : undefined;
 }
 

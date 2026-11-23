@@ -214,8 +214,10 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     var pickerOpen by remember { mutableStateOf(false) }
 
     fun matchByName(name: String): StudentSummary? {
-        val first = name.trim().split(" ").firstOrNull()?.takeIf { it.length >= 2 } ?: return null
-        return roster.firstOrNull { it.name.split(" ").first().equals(first, ignoreCase = true) }
+        // Ignore accents and case: "Chloé" on the page matches "Chloe" in the class.
+        fun plain(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").trim().lowercase()
+        val first = plain(name).split(" ").firstOrNull()?.takeIf { it.length >= 2 } ?: return null
+        return roster.firstOrNull { plain(it.name).split(" ").first() == first }
     }
 
     fun studentFor(key: Int, r: GradeResult?): StudentSummary? =

@@ -666,7 +666,7 @@ function pcm16ToWavBase64(pcmBase64: string, sampleRate = 24000, channels = 1): 
 
 export async function synthesizeVoiceNote(
   text: string,
-  language: string,
+  _language: string,
   ttsModel?: string
 ): Promise<{ audioDataUrl: string; byteLength: number; latencyMs: number; modelUsed: string }> {
   const { ai } = getFirebaseServices();
@@ -683,9 +683,9 @@ export async function synthesizeVoiceNote(
     },
   });
 
-  const res = await model.generateContent(
-    `Read this short parent school report aloud warmly and clearly in ${language}:\n\n${text}`
-  );
+  // Send ONLY the report text. Any instruction ("read this in Spanish...") would be spoken aloud by the TTS model;
+  // it detects the language from the text itself.
+  const res = await model.generateContent(text.trim());
   const parts = res.response.candidates?.[0]?.content?.parts ?? [];
   const audioPart = parts.find(
     (p): p is InlineDataPart => "inlineData" in p && Boolean(p.inlineData?.data)
