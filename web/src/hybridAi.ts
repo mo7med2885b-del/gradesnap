@@ -208,7 +208,11 @@ export async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> 
   let last: unknown;
   for (let i = 0; i < tries; i++) {
     try {
-      return await fn();
+      // A call that hangs is cut after 40 s and retried, so the screen never spins forever.
+      return await Promise.race([
+        fn(),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("Request timed out (unavailable)")), 40_000)),
+      ]);
     } catch (e) {
       last = e;
       if (!isTransient(e) || i === tries - 1) throw e;
