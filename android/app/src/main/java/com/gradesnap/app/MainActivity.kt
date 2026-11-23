@@ -127,7 +127,7 @@ private fun AppRoot() {
     }
 }
 
-private enum class AppTab { HOME, SNAP, STUDENTS, ENGINE }
+private enum class AppTab { HOME, SNAP, STUDENTS, REPORTS, SUMMARY, ENGINE }
 
 /** One page in a multi-photo grading batch. */
 private data class BatchItem(
@@ -889,6 +889,9 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     )
                 }
 
+                AppTab.REPORTS -> ReportsScreen(roster, classData?.profile?.classId, cloudModel, Modifier.weight(1f))
+                AppTab.SUMMARY -> SummaryScreen(roster, cloudModel, Modifier.weight(1f))
+
                 AppTab.ENGINE -> {
                     Text("Hybrid Engine", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                     Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
@@ -984,6 +987,8 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 NavIconBtn(Icons.Rounded.Home, activeTab == AppTab.HOME) { activeTab = AppTab.HOME }
                 NavIconBtn(Icons.Rounded.CameraAlt, activeTab == AppTab.SNAP) { activeTab = AppTab.SNAP }
                 NavIconBtn(Icons.Rounded.Groups, activeTab == AppTab.STUDENTS) { activeTab = AppTab.STUDENTS }
+                NavIconBtn(Icons.Rounded.RecordVoiceOver, activeTab == AppTab.REPORTS) { activeTab = AppTab.REPORTS }
+                NavIconBtn(Icons.Rounded.BarChart, activeTab == AppTab.SUMMARY) { activeTab = AppTab.SUMMARY }
                 NavIconBtn(Icons.Rounded.Memory, activeTab == AppTab.ENGINE) { activeTab = AppTab.ENGINE }
             }
         }
