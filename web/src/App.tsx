@@ -14,7 +14,6 @@ import {
   Download,
   FileCheck2,
   FileText,
-  GraduationCap,
   Languages,
   LayoutDashboard,
   Loader2,
@@ -219,7 +218,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
         <div className="mist-backdrop" />
         <div className="card" style={{ maxWidth: 560, width: "100%" }}>
           <div className="brand">
-            <div className="brand-mark"><GraduationCap size={18} /></div>
+            <img className="brand-mark" src="/logo.png" alt="GradeSnap" />
             <div>
               <h1 className="brand-title">GradeSnap Parent Report</h1>
               <p className="brand-sub">{sampleData.classInfo.name}</p>
@@ -459,7 +458,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
 
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark"><GraduationCap size={19} /></div>
+          <img className="brand-mark" src="/logo.png" alt="GradeSnap" />
           <div>
             <h1 className="brand-title">GradeSnap</h1>
             <p className="brand-sub">Hybrid AI Teacher Desk</p>

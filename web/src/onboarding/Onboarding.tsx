@@ -186,7 +186,7 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
     <div className="ob-shell">
       <aside className="ob-brand" aria-hidden={false}>
         <div className="ob-brand-top">
-          <div className="ob-logo"><GraduationCap size={20} /></div>
+          <img className="ob-logo" src="/logo.png" alt="GradeSnap" />
           <span className="ob-logo-text">GradeSnap</span>
         </div>
         <div className="ob-brand-body">

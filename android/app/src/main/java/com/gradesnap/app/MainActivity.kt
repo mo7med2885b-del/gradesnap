@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -100,6 +101,11 @@ private val SAMPLE_ROSTER = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Dark status/nav icons on the light-blue page.
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        )
         setContent {
             MaterialTheme {
                 GradeSnapAppScreen()
@@ -362,12 +368,11 @@ fun GradeSnapAppScreen() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(Cream),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.School, contentDescription = null, tint = Frame, modifier = Modifier.size(21.dp))
-                    }
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(R.drawable.logo_mark),
+                        contentDescription = "GradeSnap",
+                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
+                    )
                     Column {
                         Text("GradeSnap", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                         Text("Grade 5 Maths · Room 3", fontSize = 12.sp, color = InkMuted)
@@ -402,44 +407,96 @@ fun GradeSnapAppScreen() {
 
             when (activeTab) {
                 AppTab.HOME -> {
+                    // Same sections as the web "Class Overview", stacked for a phone.
                     val classAvg = roster.map { it.scorePct }.average().toInt()
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MetricTile(Modifier.weight(1f), "Graded on device ($0)", "$onDeviceCount", Icons.Rounded.Memory, Lilac)
-                        MetricTile(Modifier.weight(1f), "Class average", "$classAvg%", Icons.Rounded.TrendingUp, EmeraldSoft)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MetricTile(Modifier.weight(1f), "Students", "${roster.size}", Icons.Rounded.Groups, Cream)
-                        MetricTile(Modifier.weight(1f), "Cloud calls", "$cloudCount", Icons.Rounded.CloudDone, SteelSoft)
-                    }
-
-                    Surface(
-                        shape = CardShape,
-                        color = SurfaceWhite,
-                        modifier = Modifier.fillMaxWidth()
+                    val needHelp = roster.filter { it.scorePct < 70 }.sortedBy { it.scorePct }
+                    Column(
+                        Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Class Skill Mastery", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkDark)
-                            SkillBarRow("M5.MUL · Multiplication", 84, EmeraldTeal)
-                            SkillBarRow("M5.DIV · Division", 77, SteelBlue)
-                            SkillBarRow("M5.FRC · Fractions", 55, WarnText)
-                            SkillBarRow("M5.DEC · Decimals", 65, InkDark)
+                        Text("Class Overview", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+
+                        // Dark hero card (web: hero-card)
+                        Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Surface(shape = PillShape, color = Lilac) {
+                                    Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = Frame, modifier = Modifier.size(13.dp))
+                                        Text("Firebase AI Logic · Hybrid", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Frame)
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Grade papers privately on-device. Send reports in every parent's language.",
+                                        color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
+                                        lineHeight = 24.sp, modifier = Modifier.weight(1f)
+                                    )
+                                    androidx.compose.foundation.Image(
+                                        painter = androidx.compose.ui.res.painterResource(R.drawable.art_grading),
+                                        contentDescription = "Phone scanning a worksheet",
+                                        modifier = Modifier.size(104.dp).clip(RoundedCornerShape(20.dp))
+                                    )
+                                }
+                                Button(
+                                    onClick = { activeTab = AppTab.SNAP },
+                                    shape = PillShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Cream, contentColor = Frame),
+                                    modifier = Modifier.height(46.dp)
+                                ) {
+                                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Grade worksheets", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
-                    }
 
-                    Button(
-                        onClick = { activeTab = AppTab.SNAP },
-                        shape = PillShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = InkDark),
-                        modifier = Modifier.fillMaxWidth().height(52.dp)
-                    ) {
-                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Start Grading Worksheets", fontWeight = FontWeight.Bold)
+                        // Pastel stat cards (web: stats-strip)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MetricTile(Modifier.weight(1f), "Graded on device (\$0)", "$onDeviceCount pages", Icons.Rounded.Memory, EmeraldSoft)
+                            MetricTile(Modifier.weight(1f), "Class average", "$classAvg%", Icons.Rounded.TrendingUp, Lilac)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MetricTile(Modifier.weight(1f), "Students tracked", "${roster.size} profiles", Icons.Rounded.Groups, Cream)
+                            MetricTile(Modifier.weight(1f), "Cloud calls", "$cloudCount", Icons.Rounded.CloudDone, SteelSoft)
+                        }
+
+                        // Curriculum skill mastery (web: card)
+                        Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Curriculum Skill Mastery", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = InkDark, modifier = Modifier.weight(1f))
+                                    Surface(shape = PillShape, color = FieldGrey) {
+                                        Text("4 skills", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = InkMuted)
+                                    }
+                                }
+                                SkillBarRow("M5.MUL · Multiplication", 84, EmeraldTeal)
+                                SkillBarRow("M5.DIV · Division", 77, SteelBlue)
+                                SkillBarRow("M5.FRC · Fractions", 55, Frame)
+                                SkillBarRow("M5.DEC · Decimals", 65, Color(0xFF3F6E95))
+                            }
+                        }
+
+                        // Attention required (web: card with student list)
+                        Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = WarnText, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Attention Required (${needHelp.size})", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = InkDark, modifier = Modifier.weight(1f))
+                                    Surface(shape = PillShape, color = SteelSoft, modifier = Modifier.clickable { activeTab = AppTab.STUDENTS }) {
+                                        Text("All students", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SteelBlue)
+                                    }
+                                }
+                                Text("Students under 70%: open them to see their progress.", fontSize = 12.5.sp, color = InkMuted)
+                                needHelp.forEach { s -> StudentRow(s, onClick = { activeTab = AppTab.STUDENTS }) }
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
 
                 AppTab.SNAP -> {
-                    // Compact Action Bar
+                    Text("Grade Papers", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                     Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Column {
@@ -550,7 +607,7 @@ fun GradeSnapAppScreen() {
                                 Text("Ready to Grade", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Tap the gallery icon and select one or many worksheets (try all 10 in GradeSnapSamples), or tap the camera to snap paper.",
+                                    "Tap Photos to pick one or many worksheets, or Snap to photograph a page. Each page is graded on this phone with Gemini Nano.",
                                     fontSize = 13.sp,
                                     color = InkMuted
                                 )
@@ -700,55 +757,24 @@ fun GradeSnapAppScreen() {
                 }
 
                 AppTab.STUDENTS -> {
-                    Text("Class Roster (${roster.size} Students)", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                        items(roster) { s ->
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = SurfaceWhite,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Box(
-                                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(SteelSoft),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                s.name.split(" ").mapNotNull { it.firstOrNull() }.joinToString(""),
-                                                fontWeight = FontWeight.Bold,
-                                                color = SteelBlue,
-                                                fontSize = 13.sp
-                                            )
-                                        }
-                                        Column {
-                                            Text(s.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = InkDark)
-                                            Text("Parent language: ${s.parentLang}", fontSize = 12.sp, color = InkMuted)
-                                        }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (s.scorePct >= 75) EmeraldSoft else WarnBg
-                                    ) {
-                                        Text(
-                                            "${s.scorePct}%",
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.5.sp,
-                                            color = if (s.scorePct >= 75) EmeraldTeal else WarnText
-                                        )
-                                    }
+                    Text("Students & Graphs", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                    Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Class Roster", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = InkDark, modifier = Modifier.weight(1f))
+                                Surface(shape = PillShape, color = FieldGrey) {
+                                    Text("${roster.size} students", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = InkMuted)
                                 }
+                            }
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(roster) { s -> StudentRow(s, onClick = {}) }
                             }
                         }
                     }
                 }
 
                 AppTab.ENGINE -> {
+                    Text("Hybrid Engine", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                     Surface(
                         shape = CardShape,
                         color = SurfaceWhite,
@@ -823,6 +849,42 @@ fun GradeSnapAppScreen() {
                 NavIconBtn(Icons.Rounded.Groups, activeTab == AppTab.STUDENTS) { activeTab = AppTab.STUDENTS }
                 NavIconBtn(Icons.Rounded.Memory, activeTab == AppTab.ENGINE) { activeTab = AppTab.ENGINE }
             }
+        }
+    }
+}
+
+/** Student row, same as the web roster item: grey pill row, white initials tile, score pill. */
+@Composable
+private fun StudentRow(s: StudentSummary, selected: Boolean = false, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) Lilac else FieldGrey)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(if (selected) Frame else SurfaceWhite),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                s.name.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2),
+                fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = if (selected) Color.White else Frame
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(s.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = InkDark)
+            Text("Parent: ${s.parentLang}", fontSize = 12.sp, color = InkMuted)
+        }
+        Surface(shape = PillShape, color = if (s.scorePct >= 70) EmeraldSoft else WarnBg) {
+            Text(
+                "${s.scorePct}%", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                fontWeight = FontWeight.Bold, fontSize = 12.5.sp,
+                color = if (s.scorePct >= 70) EmeraldTeal else WarnText
+            )
         }
     }
 }
