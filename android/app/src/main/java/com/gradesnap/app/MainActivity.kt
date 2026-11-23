@@ -598,8 +598,28 @@ fun GradeSnapAppScreen() {
                                 if (nanoStatus == "DOWNLOADABLE") {
                                     Button(
                                         onClick = {
+                                            nanoStatus = "Requesting download..."
+                                            // Poll the real status too: AICore may download without emitting progress events.
+                                            val poller = scope.launch {
+                                                while (true) {
+                                                    kotlinx.coroutines.delay(5000)
+                                                    val st = runCatching { grader.checkOnDeviceStatus() }.getOrElse { "Err: ${it.message}" }
+                                                    android.util.Log.i("GradeSnapSpike", "poll status=$st")
+                                                    if (st.startsWith("AVAILABLE")) { nanoStatus = st; break }
+                                                    if (!nanoStatus.startsWith("Downloading")) nanoStatus = "$st (waiting...)"
+                                                }
+                                            }
                                             scope.launch {
-                                                grader.downloadOnDeviceModel().collect { nanoStatus = it }
+                                                runCatching {
+                                                    grader.downloadOnDeviceModel().collect {
+                                                        android.util.Log.i("GradeSnapSpike", "download: $it")
+                                                        nanoStatus = it
+                                                    }
+                                                }.onFailure {
+                                                    android.util.Log.e("GradeSnapSpike", "download failed", it)
+                                                    nanoStatus = "Download error: ${it.message}"
+                                                    poller.cancel()
+                                                }
                                             }
                                         },
                                         shape = RoundedCornerShape(10.dp),

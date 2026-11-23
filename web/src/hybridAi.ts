@@ -201,6 +201,13 @@ export function isAnswerCorrect(studentAnswer: string, key: string): boolean {
   return an !== null && kn !== null && Math.abs(an - kn) < 1e-9;
 }
 
+/** Keeps only the outermost {...}; on-device models sometimes wrap JSON in ```json fences. */
+function extractJsonObject(text: string): string {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  return start >= 0 && end > start ? text.slice(start, end + 1) : text;
+}
+
 function normalizeChoice(s: string): string {
   // "(b)", "B.", "b)" -> "B"
   return s.replace(/[\s().:]/g, "").toUpperCase();
@@ -358,7 +365,7 @@ export async function gradeWorksheetPhoto(
     const result = await model.generateContent([prompt, image]);
     const rawJson = result.response.text();
     let read: PageRead | null = null;
-    try { read = JSON.parse(rawJson) as PageRead; } catch { read = null; }
+    try { read = JSON.parse(extractJsonObject(rawJson)) as PageRead; } catch { read = null; }
     const engine = detectInferenceSource(result);
     const weak = weakReadReason(key, read);
     if (!weak && read) {

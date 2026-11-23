@@ -7,6 +7,7 @@ import com.google.firebase.ai.DownloadStatus
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.InferenceSource
 import com.google.firebase.ai.OnDeviceConfig
+import com.google.firebase.ai.OnDeviceModelOption
 import com.google.firebase.ai.OnDeviceModelStatus
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
@@ -74,7 +75,14 @@ class HybridGrader(
         )
     )
 
-    private fun buildModel(mode: InferenceMode) = Firebase.ai(
+    /**
+     * Which on-device Gemini Nano to ask AICore for. Gemini Nano 4 is still a preview on most phones
+     * (it needs "AICore Developer Preview"), so we try PREVIEW_FAST first and fall back to STABLE.
+     */
+    var modelOption: OnDeviceModelOption = OnDeviceModelOption.PREVIEW_FAST
+        private set
+
+    private fun buildModel(mode: InferenceMode, option: OnDeviceModelOption = modelOption) = Firebase.ai(
         backend = GenerativeBackend.googleAI()
     ).generativeModel(
         modelName = cloudModelName,
@@ -84,19 +92,35 @@ class HybridGrader(
             responseMimeType = "application/json"
             responseSchema = this@HybridGrader.responseSchema
         },
-        onDeviceConfig = OnDeviceConfig(mode = mode)
+        onDeviceConfig = OnDeviceConfig(mode = mode, modelOption = option)
     )
 
-    private val hybridModel by lazy { buildModel(InferenceMode.PREFER_ON_DEVICE) }
+    private var hybridModel = buildModel(InferenceMode.PREFER_ON_DEVICE)
     private val cloudFallbackModel by lazy { buildModel(InferenceMode.ONLY_IN_CLOUD) }
 
+    private suspend fun statusFor(option: OnDeviceModelOption): OnDeviceModelStatus? =
+        runCatching { buildModel(InferenceMode.PREFER_ON_DEVICE, option).onDeviceExtension?.checkStatus() }
+            .onFailure { Log.w("GradeSnapSpike", "status check failed for $option", it) }
+            .getOrNull()
+
+    /** Picks the best on-device model this phone can run right now (preview Nano 4 first, then stable). */
     suspend fun checkOnDeviceStatus(): String {
-        val ext = hybridModel.onDeviceExtension ?: return "NO_EXTENSION"
-        return when (val st = ext.checkStatus()) {
-            OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
-            OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
-            OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
-            else -> "UNAVAILABLE ($st)"
+        val options = listOf(OnDeviceModelOption.PREVIEW_FAST, OnDeviceModelOption.STABLE)
+        val statuses = options.associateWith { statusFor(it) }
+        Log.i("GradeSnapSpike", "on-device status: $statuses")
+        val chosen = options.firstOrNull { statuses[it] == OnDeviceModelStatus.AVAILABLE }
+            ?: options.firstOrNull { statuses[it] == OnDeviceModelStatus.DOWNLOADING }
+            ?: options.firstOrNull { statuses[it] == OnDeviceModelStatus.DOWNLOADABLE }
+            ?: return "UNAVAILABLE (${statuses.values.joinToString()})"
+        if (chosen != modelOption) {
+            modelOption = chosen
+            hybridModel = buildModel(InferenceMode.PREFER_ON_DEVICE)
+        }
+        val label = if (chosen == OnDeviceModelOption.STABLE) "stable" else "Nano 4 preview"
+        return when (statuses[chosen]) {
+            OnDeviceModelStatus.AVAILABLE -> "AVAILABLE ($label)"
+            OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING ($label)"
+            else -> "DOWNLOADABLE"
         }
     }
 
@@ -124,14 +148,16 @@ class HybridGrader(
         key: List<KeyItem> = defaultKey,
         forceCloud: Boolean = false
     ): GradeResult {
-        // The model only READS the page; right/wrong is decided in code against the key.
+        // Nano reads the page freely (any number/kind of questions); right/wrong for keyed answers is checked in code.
         val promptText = """
-            You read a student's handwritten worksheet photo. Do NOT grade it.
-            Question ids on this page: ${key.joinToString(", ") { it.id }}.
-            For each question id, copy the student's written answer exactly as written (digits, fractions like 3/4, decimals like 3.9).
-            Also copy the student's name from the top of the page.
-            If an answer is unreadable or blank, set studentAnswer="" and confidence="low".
-            Return ONLY valid JSON matching the schema.
+            You are a careful teaching assistant looking at a photo of a student's handwritten worksheet.
+            Look at the whole page and work out what is on it: the student's name, how many questions there are,
+            and what kind each one is (number, fraction, decimal, word, multiple-choice letter, rating, sentence...).
+            The teacher's answer key covers questions: ${key.joinToString(", ") { it.id }}. The page may have more or fewer.
+            For EVERY question you can see, copy the student's answer exactly as written. Do not correct it and do not grade it.
+            If an answer is blank or you can't read it, use "" with confidence "low".
+            Reply with JSON only, in this shape:
+            {"studentName": "...", "questionCount": 10, "answers": [{"id": "1", "studentAnswer": "...", "confidence": "high|medium|low"}]}
         """.trimIndent()
 
         // Downscale large camera photos to keep prompt tokens well under the 4,000-token on-device limit
@@ -150,8 +176,8 @@ class HybridGrader(
         val latencyMs = System.currentTimeMillis() - start
 
         val raw = response.text ?: "{}"
-        val read = runCatching { json.decodeFromString<GradePagePayload>(raw) }
-            .getOrElse { GradePagePayload() }
+        // On-device Nano doesn't strictly follow a schema (fences, "questionId" as a number, etc.), so parse tolerantly.
+        val read = parseReadTolerant(raw)
 
         // Deterministic grading in code: compare what was read with the answer key.
         val readById = read.answers.associateBy { it.id.trim() }
@@ -191,6 +217,41 @@ class HybridGrader(
                 cloudFallbackModel.generateContent(input)
             }
         }
+
+    /**
+     * Accepts the different JSON shapes models return: name/studentName, answers/questions/items,
+     * id/questionId/question/number (string or number, "Q3" -> "3"), studentAnswer/answer/response/value.
+     */
+    private fun parseReadTolerant(raw: String): GradePagePayload {
+        val root = runCatching { json.parseToJsonElement(extractJsonObject(raw)) as? kotlinx.serialization.json.JsonObject }
+            .getOrNull() ?: return GradePagePayload()
+        fun kotlinx.serialization.json.JsonObject.str(vararg keys: String): String? =
+            keys.firstNotNullOfOrNull { k ->
+                (this[k] as? kotlinx.serialization.json.JsonPrimitive)?.let { p -> if (p.isString) p.content else p.toString() }
+            }
+        val name = root.str("studentName", "name", "student").orEmpty()
+        val list = listOf("answers", "questions", "items", "responses")
+            .firstNotNullOfOrNull { root[it] as? kotlinx.serialization.json.JsonArray }
+            ?: return GradePagePayload(studentName = name)
+        val answers = list.mapIndexedNotNull { i, el ->
+            val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapIndexedNotNull null
+            val id = (o.str("id", "questionId", "question_id", "question", "number", "q") ?: "${i + 1}")
+                .trim().removePrefix("Q").removePrefix("q").trim()
+            GradedAnswer(
+                id = id,
+                studentAnswer = o.str("studentAnswer", "student_answer", "answer", "response", "value").orEmpty(),
+                confidence = o.str("confidence")?.lowercase()?.takeIf { it in setOf("high", "medium", "low") } ?: "medium"
+            )
+        }
+        return GradePagePayload(studentName = name, answers = answers)
+    }
+
+    /** Returns the outermost {...} in the text, dropping markdown fences or stray words around it. */
+    private fun extractJsonObject(text: String): String {
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        return if (start >= 0 && end > start) text.substring(start, end + 1) else text
+    }
 
     private fun normalizeAnswer(s: String) =
         s.lowercase().replace(Regex("\\s+"), "").replace(',', '.')
