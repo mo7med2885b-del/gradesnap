@@ -138,7 +138,7 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
   // Nano reads one page at a time on a phone or laptop; the cloud can take several at once.
   function pump() {
     const c = cfgRef.current;
-    const limit = c.kind === "quiz" && c.engine === "auto" && c.nanoReady ? 1 : 3;
+    const limit = c.kind === "quiz" && c.engine === "auto" && c.nanoReady ? 1 : 2; // free-tier cloud allows only a few requests per minute
     while (runningRef.current < limit && queueRef.current.length > 0) {
       const id = queueRef.current.shift()!;
       runningRef.current += 1;

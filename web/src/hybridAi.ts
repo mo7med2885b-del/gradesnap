@@ -600,6 +600,7 @@ export async function generateParentReportAndTranslate(
   const reportPrompt = [
     "You write a warm, clear, parent-friendly progress report for one student.",
     `Use ONLY the provided student data and curriculum skills. Keep under ${maxWords} words.`,
+    `Write EVERY text field in natural, warm, everyday ${targetLanguage}. Keep numbers, fractions and skill codes (like M5.FRC) exactly as given.`,
     `Student: ${studentFirstName}, latest worksheet score: ${score}/${maxScore}`,
     Object.keys(skills).length ? `Skills (code: description): ${JSON.stringify(skills)}` : "",
     `Mistakes on the latest worksheet (question, skill, expected, student wrote): ${JSON.stringify(wrongAnswers)}`,
@@ -610,28 +611,16 @@ export async function generateParentReportAndTranslate(
   const reportRes = await reportModel.generateContent(reportPrompt);
   const report = JSON.parse(reportRes.response.text()) as ParentReportPayload;
 
-  const plainEnglish = [
+  // The model already wrote every field in the parent's language (one request instead of write + translate),
+  // so the text is just the fields joined together.
+  const translatedText = [
     report.summary,
-    report.strengths.length ? `Strengths: ${report.strengths.join("; ")}.` : "",
-    report.toPractice.length
-      ? `Practice at home: ${report.toPractice.map((p) => `${p.skill} — ${p.tip}`).join(" ")}`
-      : "",
+    report.strengths.length ? `${report.strengths.join("; ")}.` : "",
+    report.toPractice.length ? report.toPractice.map((p) => `${p.skill}: ${p.tip}`).join(" ") : "",
     report.progressNote,
   ]
     .filter(Boolean)
     .join(" ");
-
-  let translatedText = plainEnglish;
-  if (targetLanguage.toLowerCase() !== "english") {
-    const translateModel = getGenerativeModel(ai, {
-      mode: InferenceMode.ONLY_IN_CLOUD,
-      inCloudParams: { model: activeCloudModel },
-    });
-    const tr = await translateModel.generateContent(
-      `Translate this short parent school report into natural, warm, everyday ${targetLanguage}. Be faithful: keep every number, fraction and skill detail exactly as written (for example "2-digit by 1-digit" must stay "2-digit by 1-digit"). Output ONLY the translation:\n\n${plainEnglish}`
-    );
-    translatedText = tr.response.text().trim();
-  }
 
   return {
     report,
