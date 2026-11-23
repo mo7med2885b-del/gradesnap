@@ -1,6 +1,7 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
-import { getAuth, signInAnonymously, type Auth } from "firebase/auth";
+import { connectAuthEmulator, getAuth, signInAnonymously, type Auth } from "firebase/auth";
 import {
+  connectFirestoreEmulator,
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
@@ -96,6 +97,11 @@ export function getFirebaseServices(): FirebaseServices {
       tabManager: persistentMultipleTabManager(),
     }),
   });
+  // Local testing only: `VITE_USE_EMULATORS=true npm run dev` talks to the Firebase Auth/Firestore emulators.
+  if (import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS === "true") {
+    connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+    connectFirestoreEmulator(db, "127.0.0.1", 8080);
+  }
   const ai = getAI(app, { backend: new GoogleAIBackend() });
   const remoteConfig = getRemoteConfig(app);
   remoteConfig.settings.minimumFetchIntervalMillis = import.meta.env.DEV ? 10_000 : 300_000;
