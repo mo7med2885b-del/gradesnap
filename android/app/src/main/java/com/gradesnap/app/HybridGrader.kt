@@ -41,10 +41,11 @@ data class GradeResult(
     val maxScore: Int,
     val engine: String, // "on-device" | "cloud"
     val latencyMs: Long,
-    val rawJson: String
+    val rawJson: String,
+    val escalation: String? = null
 )
 
-data class KeyItem(val id: String, val answer: String, val points: Int = 1)
+data class KeyItem(val id: String, val answer: String, val points: Int = 1, val skill: String = "GEN")
 
 @OptIn(PublicPreviewAPI::class)
 class HybridGrader(
@@ -54,10 +55,10 @@ class HybridGrader(
 
     // Default Quiz 1 key (mirrors shared/sample-class/sample-assignment.json)
     val defaultKey = listOf(
-        KeyItem("1", "56"), KeyItem("2", "42"), KeyItem("3", "100"),
-        KeyItem("4", "8"), KeyItem("5", "16"), KeyItem("6", "3/4"),
-        KeyItem("7", "3/4"), KeyItem("8", "1/2"), KeyItem("9", "3.9"),
-        KeyItem("10", "3.5")
+        KeyItem("1", "56", skill = "M5.MUL"), KeyItem("2", "42", skill = "M5.MUL"), KeyItem("3", "100", skill = "M5.MUL"),
+        KeyItem("4", "8", skill = "M5.DIV"), KeyItem("5", "16", skill = "M5.DIV"), KeyItem("6", "3/4", skill = "M5.FRC"),
+        KeyItem("7", "3/4", skill = "M5.FRC"), KeyItem("8", "1/2", skill = "M5.FRC"), KeyItem("9", "3.9", skill = "M5.DEC"),
+        KeyItem("10", "3.5", skill = "M5.DEC")
     )
 
     private val responseSchema = Schema.obj(
@@ -168,16 +169,24 @@ class HybridGrader(
         }
 
         val start = System.currentTimeMillis()
-        val response = if (forceCloud) {
-            cloudFallbackModel.generateContent(input)
-        } else {
-            runWithBusyRetry(input)
+        var response = if (forceCloud) generateCloud(input) else runWithBusyRetry(input)
+        var escalation: String? = null
+
+        var read = parseReadTolerant(response.text ?: "{}")
+        // Nano is fast and free but sometimes misses an answer. Two or more unclear answers: read the page again in the cloud.
+        if (!forceCloud && response.inferenceSource == InferenceSource.ON_DEVICE) {
+            val byId = read.answers.associateBy { it.id.trim() }
+            val unclear = key.count { k -> byId[k.id]?.studentAnswer.isNullOrBlank() || byId[k.id]?.confidence == "low" }
+            if (unclear >= 2) {
+                runCatching { generateCloud(input) }.onSuccess { cloud ->
+                    response = cloud
+                    read = parseReadTolerant(cloud.text ?: "{}")
+                    escalation = "$unclear unclear answers, re-read in cloud"
+                }
+            }
         }
         val latencyMs = System.currentTimeMillis() - start
-
         val raw = response.text ?: "{}"
-        // On-device Nano doesn't strictly follow a schema (fences, "questionId" as a number, etc.), so parse tolerantly.
-        val read = parseReadTolerant(raw)
 
         // Deterministic grading in code: compare what was read with the answer key.
         val readById = read.answers.associateBy { it.id.trim() }
@@ -198,8 +207,25 @@ class HybridGrader(
         val score = payload.answers.zip(key).sumOf { (a, k) -> if (a.correct) k.points else 0 }
 
         val engine = if (response.inferenceSource == InferenceSource.ON_DEVICE) "on-device" else "cloud"
-        Log.i("GradeSnapSpike", "engine=$engine latency=${latencyMs}ms score=$score/$maxScore raw=$raw")
-        return GradeResult(payload, score, maxScore, engine, latencyMs, raw)
+        Log.i("GradeSnapSpike", "engine=$engine latency=${latencyMs}ms score=$score/$maxScore esc=$escalation")
+        return GradeResult(payload, score, maxScore, engine, latencyMs, raw, escalation)
+    }
+
+    /** Cloud call that retries when the model is briefly overloaded (429 / 5xx). */
+    private suspend fun generateCloud(input: com.google.firebase.ai.type.Content): com.google.firebase.ai.type.GenerateContentResponse {
+        var last: Exception? = null
+        repeat(4) { i ->
+            try {
+                return cloudFallbackModel.generateContent(input)
+            } catch (e: Exception) {
+                last = e
+                val m = e.message.orEmpty()
+                val transient = Regex("\\b(429|500|502|503|504)\\b|high demand|overloaded|unavailable", RegexOption.IGNORE_CASE).containsMatchIn(m)
+                if (!transient || i == 3) throw e
+                delay(1200L * (i + 1))
+            }
+        }
+        throw last ?: IllegalStateException("cloud call failed")
     }
 
     private suspend fun runWithBusyRetry(input: com.google.firebase.ai.type.Content) =
@@ -211,10 +237,10 @@ class HybridGrader(
                 try {
                     hybridModel.generateContent(input)
                 } catch (_: Exception) {
-                    cloudFallbackModel.generateContent(input)
+                    generateCloud(input)
                 }
             } else {
-                cloudFallbackModel.generateContent(input)
+                generateCloud(input)
             }
         }
 

@@ -346,13 +346,16 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
         }
         scope.launch {
             val uid = Firebase.auth.currentUser?.uid ?: "guest"
+            val keyById = grader.defaultKey.associateBy { it.id }
             val finalAnswers = r.payload.answers.map { a ->
                 val corr = answerOverrides[a.id] ?: a.correct
                 mapOf(
                     "id" to a.id,
                     "studentAnswer" to a.studentAnswer,
                     "correct" to corr,
-                    "confidence" to a.confidence
+                    "confidence" to a.confidence,
+                    "skillCode" to (keyById[a.id]?.skill ?: "GEN"),
+                    "expected" to (keyById[a.id]?.answer ?: "")
                 )
             }
             val finalScore = finalAnswers.count { it["correct"] == true }
@@ -360,22 +363,26 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
 
             roster = roster.map { if (it.id == matched.id) it.copy(scorePct = pct) else it }
 
-            runCatching {
-                Firebase.firestore.collection("teachers").document(uid)
-                    .collection("submissions").document("${matched.id}_${System.currentTimeMillis()}")
-                    .set(
-                        mapOf(
-                            "studentId" to matched.id,
-                            "studentName" to matched.name,
-                            "score" to finalScore,
-                            "maxScore" to r.maxScore,
-                            "engine" to r.engine,
-                            "answers" to finalAnswers,
-                            "gradedAt" to System.currentTimeMillis()
-                        )
-                    )
-            }
-            syncMsg = "Saved ${matched.name} ($finalScore/${r.maxScore}) to Firestore offline cache"
+            // Same document the web app writes: classes/{classId}/submissions. Guests keep a private copy.
+            val data = mapOf(
+                "studentId" to matched.id,
+                "studentName" to matched.name,
+                "title" to "Worksheet",
+                "score" to finalScore,
+                "maxScore" to r.maxScore,
+                "pct" to pct,
+                "engine" to r.engine,
+                "answers" to finalAnswers,
+                "gradedAt" to System.currentTimeMillis(),
+                "source" to "android"
+            )
+            val col = if (classData != null)
+                Firebase.firestore.collection("classes").document(classData.profile.classId).collection("submissions")
+            else
+                Firebase.firestore.collection("teachers").document(uid).collection("submissions")
+            // Not awaited: offline writes queue on the phone and sync later.
+            col.document().set(data).addOnFailureListener { e -> errorMsg = "Could not save: ${e.message}" }
+            syncMsg = "Saved ${matched.name} · $finalScore/${r.maxScore}"
         }
         return true
     }

@@ -31,7 +31,16 @@ service cloud.firestore {
     match /sharedReports/{token} {
       allow get: if true;
       allow list: if false;
-      allow create, update, delete: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow create, update: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      // Voice note, stored in chunks written in the same batch as the report.
+      match /audio/{n} {
+        allow get: if true;
+        allow list: if false;
+        allow write: if isSignedIn() &&
+          getAfter(/databases/$(database)/documents/sharedReports/$(token)).data.ownerUid == request.auth.uid;
+      }
     }
 
     match /usage/{uid}/days/{day} {

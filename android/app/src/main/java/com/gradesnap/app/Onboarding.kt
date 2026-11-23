@@ -54,7 +54,26 @@ private val SUBJECTS = listOf("Maths", "Science", "English", "Languages", "Socia
 
 private enum class Step(val label: String) { ACCOUNT("Account"), PROFILE("About you"), CLASS("Your class"), DONE("Ready") }
 
+/** Google account chooser, then Firebase sign-in: the same Google account is the same teacher on the web. */
+private suspend fun googleSignIn(ctx: android.content.Context): com.google.firebase.auth.FirebaseUser {
+    val option = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+        .Builder(ctx.getString(R.string.default_web_client_id)).build()
+    val request = androidx.credentials.GetCredentialRequest.Builder().addCredentialOption(option).build()
+    val result = androidx.credentials.CredentialManager.create(ctx).getCredential(ctx, request)
+    val cred = result.credential
+    if (cred is androidx.credentials.CustomCredential &&
+        cred.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+    ) {
+        val google = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(cred.data)
+        val fb = com.google.firebase.auth.GoogleAuthProvider.getCredential(google.idToken, null)
+        return Firebase.auth.signInWithCredential(fb).await().user ?: error("Google sign-in failed")
+    }
+    error("Google sign-in failed")
+}
+
 private fun friendlyError(e: Throwable): String = when (e) {
+    is androidx.credentials.exceptions.GetCredentialCancellationException -> "Sign-in was cancelled."
+    is androidx.credentials.exceptions.NoCredentialException -> "No Google account on this phone. Add one in Settings, then try again."
     is FirebaseAuthUserCollisionException -> "That email already has an account. Choose \"Sign in\" instead."
     is FirebaseAuthWeakPasswordException -> "Use a password with at least 6 characters."
     is FirebaseAuthInvalidCredentialsException -> "Email or password is not right."
@@ -73,6 +92,7 @@ fun OnboardingScreen(
     onSampleClass: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var step by remember { mutableStateOf(if (signedInEmail != null) Step.PROFILE else Step.ACCOUNT) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -152,7 +172,20 @@ fun OnboardingScreen(
 
                 when (step) {
                     Step.ACCOUNT -> {
-                        Title(if (signUp) "Create your teacher account" else "Welcome back", "Your classes and grades are saved in Firebase: the same account works on the web.")
+                        Title(if (signUp) "Create your account" else "Welcome back", "One account for phone and web.")
+                        GhostPill("Continue with Google", Icons.Rounded.AccountCircle, enabled = !busy) {
+                            run {
+                                val user = googleSignIn(ctx)
+                                if (name.isBlank()) name = user.displayName.orEmpty()
+                                val existing = TeacherRepo.load(user.uid)
+                                if (existing != null) onFinished(existing) else step = Step.PROFILE
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.weight(1f).height(1.dp).background(Color(0xFFE6E9EF)))
+                            Text("or email", fontSize = 12.sp, color = OMuted)
+                            Box(Modifier.weight(1f).height(1.dp).background(Color(0xFFE6E9EF)))
+                        }
                         Field("Email", email, { email = it }, Icons.Rounded.Mail, keyboard = KeyboardType.Email)
                         Field("Password", password, { password = it }, Icons.Rounded.Lock, keyboard = KeyboardType.Password, secret = true,
                             placeholder = if (signUp) "At least 6 characters" else "Your password")

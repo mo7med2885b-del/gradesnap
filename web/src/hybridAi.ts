@@ -201,6 +201,23 @@ export function isAnswerCorrect(studentAnswer: string, key: string): boolean {
   return an !== null && kn !== null && Math.abs(an - kn) < 1e-9;
 }
 
+const isTransient = (e: unknown) => /\[(429|500|502|503|504)\s*\]|high demand|overloaded|unavailable/i.test(e instanceof Error ? e.message : String(e));
+
+/** Retries a cloud call a few times when the model is briefly overloaded (429 / 5xx). */
+export async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+      if (!isTransient(e) || i === tries - 1) throw e;
+      await new Promise((r) => setTimeout(r, 1200 * (i + 1) + Math.random() * 600));
+    }
+  }
+  throw last;
+}
+
 /** Keeps only the outermost {...}; on-device models sometimes wrap JSON in ```json fences. */
 function extractJsonObject(text: string): string {
   const start = text.indexOf("{");
@@ -216,7 +233,7 @@ function normalizeChoice(s: string): string {
 /** Above this many questions a page is too long for Nano's small context/output, so it goes to the cloud. */
 const ON_DEVICE_MAX_QUESTIONS = 15;
 /** If Nano is unsure about this share of answers (or more), the page is re-read in the cloud. */
-const LOW_CONFIDENCE_ESCALATION_SHARE = 0.3;
+const LOW_CONFIDENCE_ESCALATION_SHARE = 0.25;
 
 type ReadAnswer = {
   id: string;
@@ -308,8 +325,9 @@ function weakReadReason(key: AnswerKeyQuestion[], read: PageRead | null): string
   const extra = read.answers.filter((a) => !keyIds.has(String(a.id).trim()) && (a.studentAnswer ?? "").trim()).length;
   if (extra > 0) return `page has ${extra} question${extra > 1 ? "s" : ""} not in the answer key`;
   const low = read.answers.filter((a) => !a.studentAnswer || a.confidence === "low").length;
-  if (low / Math.max(1, key.length) >= LOW_CONFIDENCE_ESCALATION_SHARE) {
-    return `on-device was unsure about ${low} of ${key.length} answers`;
+  // One unclear answer is left for the teacher to review; two or more means the page is re-read in the cloud.
+  if (low >= 2 || low / Math.max(1, key.length) >= LOW_CONFIDENCE_ESCALATION_SHARE) {
+    return `${low} unclear answers, re-read in cloud`;
   }
   return null;
 }
@@ -511,6 +529,7 @@ export async function generateClassSummary(
     latestPct: number;
     mistakes: Array<{ id: string; skillCode: string; expected: string; got: string }>;
   }>,
+  skills: Record<string, string> = {},
   cloudModel?: string
 ): Promise<{ summary: ClassSummaryPayload; latencyMs: number; modelUsed: string }> {
   const { ai } = getFirebaseServices();
@@ -532,7 +551,7 @@ export async function generateClassSummary(
 
   const prompt = [
     "You summarize class performance for a teacher using ONLY the provided submissions and curriculum skills.",
-    `Skills: ${JSON.stringify(sampleData.assignment.skills)}`,
+    Object.keys(skills).length ? `Skills: ${JSON.stringify(skills)}` : "Skills: use the skill codes found in the submissions.",
     `Student submissions: ${JSON.stringify(studentsData)}`,
     "Return up to 4 commonMistakes, up to 3 reteachSkills (include skill code), and studentsNeedingHelp (names).",
   ].join("\n");
@@ -552,6 +571,7 @@ export async function generateParentReportAndTranslate(
   score: number,
   maxScore: number,
   wrongAnswers: Array<{ id: string; skillCode: string; expected: string; got: string }>,
+  skills: Record<string, string> = {},
   cloudModel?: string
 ): Promise<{ report: ParentReportPayload; translatedText: string; latencyMs: number; modelUsed: string }> {
   const { ai } = getFirebaseServices();
@@ -574,9 +594,11 @@ export async function generateParentReportAndTranslate(
   const reportPrompt = [
     "You write a warm, clear, parent-friendly progress report for one student.",
     `Use ONLY the provided student data and curriculum skills. Keep under ${maxWords} words.`,
-    `Student: ${studentFirstName}, Score: ${score}/${maxScore}`,
-    `Skills: ${JSON.stringify(sampleData.assignment.skills)}`,
-    `Mistakes: ${JSON.stringify(wrongAnswers)}`,
+    `Student: ${studentFirstName}, latest worksheet score: ${score}/${maxScore}`,
+    Object.keys(skills).length ? `Skills (code: description): ${JSON.stringify(skills)}` : "",
+    `Mistakes on the latest worksheet (question, skill, expected, student wrote): ${JSON.stringify(wrongAnswers)}`,
+    wrongAnswers.length === 0 ? "There were no mistakes: celebrate and suggest one stretch activity." : "",
+    "Never invent scores, skills, or mistakes that are not listed above.",
   ].join("\n");
 
   const reportRes = await reportModel.generateContent(reportPrompt);
@@ -600,7 +622,7 @@ export async function generateParentReportAndTranslate(
       inCloudParams: { model: activeCloudModel },
     });
     const tr = await translateModel.generateContent(
-      `Translate this short parent school report into natural, warm, everyday ${targetLanguage}. Output ONLY the translation:\n\n${plainEnglish}`
+      `Translate this short parent school report into natural, warm, everyday ${targetLanguage}. Be faithful: keep every number, fraction and skill detail exactly as written (for example "2-digit by 1-digit" must stay "2-digit by 1-digit"). Output ONLY the translation:\n\n${plainEnglish}`
     );
     translatedText = tr.response.text().trim();
   }
