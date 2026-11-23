@@ -69,7 +69,7 @@ private val SKILL_DESC = mapOf(
 )
 
 /** Calls the cloud model. Free tier allows only a few requests a minute, so rate limits are waited out. */
-private suspend fun <T> withCloudRetry(tries: Int = 4, block: suspend () -> T): T {
+internal suspend fun <T> withCloudRetry(tries: Int = 4, block: suspend () -> T): T {
     var last: Throwable? = null
     repeat(tries) { i ->
         try {
@@ -88,7 +88,7 @@ private suspend fun <T> withCloudRetry(tries: Int = 4, block: suspend () -> T): 
     throw last ?: IllegalStateException("cloud call failed")
 }
 
-private fun friendly(e: Throwable): String {
+internal fun friendly(e: Throwable): String {
     val m = e.message.orEmpty()
     return when {
         Regex("429|quota|rate limit", RegexOption.IGNORE_CASE).containsMatchIn(m) -> "Too many requests. Try again in a minute."
@@ -98,7 +98,7 @@ private fun friendly(e: Throwable): String {
 }
 
 @OptIn(PublicPreviewAPI::class)
-private fun textModel(name: String) = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+internal fun textModel(name: String) = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
     modelName = name,
     generationConfig = generationConfig { temperature = 0.3f; responseMimeType = "application/json" },
     onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_IN_CLOUD)

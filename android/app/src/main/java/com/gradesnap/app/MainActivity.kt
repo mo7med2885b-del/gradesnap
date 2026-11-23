@@ -148,8 +148,13 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
 
     var activeTab by remember { mutableStateOf(AppTab.SNAP) }
     var cloudOnly by remember { mutableStateOf(false) }
+    var essayMode by remember { mutableStateOf(false) }
+    var keySheet by remember { mutableStateOf(false) }
+    var answerKey by remember { mutableStateOf(listOf<KeyItem>()) }
+    var essays by remember { mutableStateOf<List<Pair<EssayResult?, String?>>>(emptyList()) }
     var cloudModel by remember { mutableStateOf("gemini-3.5-flash-lite") }
     val grader = remember(cloudModel) { HybridGrader(cloudModelName = cloudModel) }
+    LaunchedEffect(grader) { if (answerKey.isEmpty()) answerKey = grader.defaultKey }
 
     var nanoStatus by remember { mutableStateOf("Checking...") }
     var busy by remember { mutableStateOf(false) }
@@ -259,7 +264,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             overrides = emptyMap()
             selectedBatchIndex = null
             assignedStudent = assignedStudent - (-1)
-            runCatching { grader.gradeBitmap(bmp, forceCloud = cloudOnly) }
+            runCatching { grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly) }
                 .onSuccess { res ->
                     result = res
                     if (res.engine == "on-device") onDeviceCount++ else cloudCount++
@@ -280,6 +285,18 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
      */
     fun gradeMany(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        if (essayMode) {
+            scope.launch {
+                busy = true; errorMsg = null
+                essays = uris.map { null to null }
+                uris.forEachIndexed { i, uri ->
+                    val out = runCatching { gradeEssay(withContext(Dispatchers.IO) { decodeUri(uri) }, cloudModel) }
+                    essays = essays.toMutableList().also { it[i] = out.getOrNull() to out.exceptionOrNull()?.let { e -> friendly(e) } }
+                }
+                busy = false
+            }
+            return
+        }
         scope.launch {
             busy = true
             errorMsg = null
@@ -310,7 +327,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         updateBatch(i) { it.copy(status = "Grading", startedAt = System.currentTimeMillis()) }
                         runCatching {
                             val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
-                            grader.gradeBitmap(bmp, forceCloud = cloudOnly)
+                            grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly)
                         }.onSuccess { res ->
                             if (res.engine == "on-device") onDeviceCount++ else cloudCount++
                             updateBatch(i) { it.copy(status = "Done", result = res) }
@@ -373,7 +390,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
         }
         scope.launch {
             val uid = Firebase.auth.currentUser?.uid ?: "guest"
-            val keyById = grader.defaultKey.associateBy { it.id }
+            val keyById = answerKey.ifEmpty { grader.defaultKey }.associateBy { it.id }
             val finalAnswers = r.payload.answers.map { a ->
                 val corr = answerOverrides[a.id] ?: a.correct
                 mapOf(
@@ -442,7 +459,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     Text("${sheetResult.score}/${sheetResult.maxScore}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                 }
                 sheetResult.payload.answers.forEach { a ->
-                    val exp = grader.defaultKey.firstOrNull { it.id == a.id }?.answer
+                    val exp = answerKey.ifEmpty { grader.defaultKey }.firstOrNull { it.id == a.id }?.answer
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (a.correct) EmeraldSoft else WarnBg).padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -623,6 +640,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
 
                 AppTab.SNAP -> {
                     Text("Grade Papers", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                    if (keySheet) AnswerKeySheet(answerKey, { answerKey = it }, { keySheet = false })
                     Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Column {
@@ -633,6 +651,19 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(false to "Worksheet", true to "Essay").forEach { (e, label) ->
+                                    Surface(
+                                        shape = PillShape, color = if (essayMode == e) Cream else Color(0xFF3A3A3C),
+                                        modifier = Modifier.clickable(enabled = !busy) { essayMode = e; if (e) cloudOnly = true }
+                                    ) {
+                                        Text(label, Modifier.padding(horizontal = 16.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (essayMode == e) Frame else Color(0xFFD4D4D8))
+                                    }
+                                }
+                            }
+                            if (!essayMode) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(shape = PillShape, color = Color(0xFF3A3A3C), modifier = Modifier.clickable(enabled = !busy) { keySheet = true }) {
+                                    Text("Key ${answerKey.size}", Modifier.padding(horizontal = 16.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFD4D4D8))
+                                }
                                 listOf(false to "Auto", true to "Cloud").forEach { (c, label) ->
                                     Surface(
                                         shape = PillShape, color = if (cloudOnly == c) Color.White else Color(0xFF3A3A3C),
@@ -684,7 +715,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         }
                     }
 
-                    if (batch.isNotEmpty()) {
+                    if (!essayMode && batch.isNotEmpty()) {
                         BatchProgressCard(
                             batch = batch,
                             selectedIndex = selectedBatchIndex,
@@ -728,7 +759,12 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         )
                     }
 
-                    if (result == null && !busy && batch.isEmpty()) {
+                    if (essayMode && essays.isNotEmpty()) {
+                        Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            essays.forEachIndexed { i, (r, e) -> EssayCard(r, e, i + 1) }
+                            Spacer(Modifier.height(96.dp))
+                        }
+                    } else if (result == null && !busy && batch.isEmpty()) {
                         Surface(
                             shape = CardShape,
                             color = SurfaceWhite,
