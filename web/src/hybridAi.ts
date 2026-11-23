@@ -10,11 +10,19 @@ import {
 import { getCachedRuntimeConfig, getFirebaseServices } from "./firebase";
 import sampleData from "../../shared/sample-class/sample-assignment.json";
 
+/** exact = number/word/fraction · choice = multiple choice letter · rating = scale, not graded · open = free text, judged in cloud */
+export type QuestionType = "exact" | "choice" | "rating" | "open";
+
 export interface GradedAnswer {
   id: string;
   studentAnswer: string;
   correct: boolean;
   confidence: "high" | "medium" | "low";
+  type?: QuestionType;
+  /** false for ungraded items such as ratings */
+  graded?: boolean;
+  awardedPoints?: number;
+  feedback?: string;
 }
 
 export interface GradePagePayload {
@@ -30,14 +38,20 @@ export interface GradeResult {
   modelUsed: string;
   latencyMs: number;
   rawJson: string;
+  /** Why this page went to the cloud instead of (or after) Nano, if it did. */
+  escalation?: string;
+  /** Extra items the cloud found on the page that are not in the answer key. */
+  extraItems?: Array<{ label: string; studentAnswer: string }>;
 }
 
 export interface AnswerKeyQuestion {
   id: string;
   prompt: string;
+  /** For open questions: the model answer or rubric the cloud judges against. */
   correctAnswer: string;
   points: number;
   skillCode: string;
+  type?: QuestionType;
 }
 
 export interface EssayGradeResult {
@@ -52,6 +66,12 @@ export interface EssayGradeResult {
   engine: "cloud";
   modelUsed: string;
   latencyMs: number;
+}
+
+export interface ClassSummaryPayload {
+  commonMistakes: Array<{ questionId: string; pattern: string; count: number }>;
+  reteachSkills: string[];
+  studentsNeedingHelp: string[];
 }
 
 export interface ParentReportPayload {
@@ -71,7 +91,6 @@ const gradeSchema = Schema.object({
         properties: {
           id: Schema.string(),
           studentAnswer: Schema.string(),
-          correct: Schema.boolean(),
           confidence: Schema.enumString({ enum: ["high", "medium", "low"] }),
         },
       }),
@@ -161,6 +180,140 @@ export async function downloadChromeNano(onProgress?: (pct: number) => void): Pr
 
 import gradeJsonSchema from "../../shared/schemas/grade-page.schema.json";
 
+function normalizeAnswer(s: string): string {
+  return s.toLowerCase().replace(/\s+/g, "").replace(/,/g, ".");
+}
+
+function toNumber(s: string): number | null {
+  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  return null;
+}
+
+/** Exact match after normalizing; numeric keys also accept equal numbers (e.g. "3.50" = "3.5").
+ *  Fraction keys need the same written fraction, since simplifying is part of the skill. */
+export function isAnswerCorrect(studentAnswer: string, key: string): boolean {
+  const a = normalizeAnswer(studentAnswer);
+  const k = normalizeAnswer(key);
+  if (!a) return false;
+  if (a === k) return true;
+  const an = toNumber(a);
+  const kn = toNumber(k);
+  return an !== null && kn !== null && Math.abs(an - kn) < 1e-9;
+}
+
+function normalizeChoice(s: string): string {
+  // "(b)", "B.", "b)" -> "B"
+  return s.replace(/[\s().:]/g, "").toUpperCase();
+}
+
+/** Above this many questions a page is too long for Nano's small context/output, so it goes to the cloud. */
+const ON_DEVICE_MAX_QUESTIONS = 15;
+/** If Nano is unsure about this share of answers (or more), the page is re-read in the cloud. */
+const LOW_CONFIDENCE_ESCALATION_SHARE = 0.3;
+
+type ReadAnswer = {
+  id: string;
+  studentAnswer?: string;
+  confidence?: GradedAnswer["confidence"];
+  judgement?: "correct" | "partial" | "incorrect";
+  feedback?: string;
+};
+type PageRead = {
+  studentName?: string;
+  answers?: ReadAnswer[];
+  extraItems?: Array<{ label: string; studentAnswer: string }>;
+};
+
+/** Flexible cloud format: any number of items, open-answer judgements, extra items found on the page. */
+const flexibleCloudSchema = Schema.object({
+  properties: {
+    studentName: Schema.string(),
+    answers: Schema.array({
+      items: Schema.object({
+        properties: {
+          id: Schema.string(),
+          studentAnswer: Schema.string(),
+          confidence: Schema.enumString({ enum: ["high", "medium", "low"] }),
+          judgement: Schema.enumString({ enum: ["correct", "partial", "incorrect"] }),
+          feedback: Schema.string(),
+        },
+        optionalProperties: ["judgement", "feedback"],
+      }),
+    }),
+    extraItems: Schema.array({
+      items: Schema.object({
+        properties: { label: Schema.string(), studentAnswer: Schema.string() },
+      }),
+    }),
+  },
+  optionalProperties: ["extraItems"],
+});
+
+function describeType(t: QuestionType): string {
+  switch (t) {
+    case "choice": return "multiple choice (copy the letter)";
+    case "rating": return "rating scale (copy the number or option chosen)";
+    case "open": return "open answer (copy the full written answer)";
+    default: return "short answer";
+  }
+}
+
+/** Grades what was read against the key. Exact/choice are checked in code; open answers use the cloud's judgement; ratings are recorded, not scored. */
+function scorePage(key: AnswerKeyQuestion[], read: PageRead) {
+  const readById = new Map((read.answers || []).map((a) => [String(a.id).trim(), a]));
+  const answers: GradedAnswer[] = key.map((q) => {
+    const type = q.type ?? "exact";
+    const a = readById.get(q.id);
+    const studentAnswer = (a?.studentAnswer ?? "").trim();
+    const confidence: GradedAnswer["confidence"] = studentAnswer ? a?.confidence ?? "medium" : "low";
+    if (type === "rating") {
+      return { id: q.id, studentAnswer, correct: false, confidence, type, graded: false, awardedPoints: 0 };
+    }
+    if (type === "open") {
+      const j = a?.judgement ?? "incorrect";
+      const awarded = !studentAnswer ? 0 : j === "correct" ? q.points : j === "partial" ? q.points / 2 : 0;
+      return {
+        id: q.id, studentAnswer, confidence, type, graded: true,
+        correct: j === "correct" && !!studentAnswer,
+        awardedPoints: awarded,
+        feedback: a?.feedback,
+      };
+    }
+    const correct =
+      type === "choice"
+        ? !!studentAnswer && normalizeChoice(studentAnswer) === normalizeChoice(q.correctAnswer)
+        : isAnswerCorrect(studentAnswer, q.correctAnswer);
+    return { id: q.id, studentAnswer, correct, confidence, type, graded: true, awardedPoints: correct ? q.points : 0 };
+  });
+  const maxScore = key.filter((q) => (q.type ?? "exact") !== "rating").reduce((s, q) => s + q.points, 0);
+  const score = answers.reduce((s, a) => s + (a.awardedPoints ?? 0), 0);
+  return { answers, score, maxScore };
+}
+
+/** Checks whether Nano's strict read is good enough; returns a reason to escalate, or null. */
+function weakReadReason(key: AnswerKeyQuestion[], read: PageRead | null): string | null {
+  if (!read || !Array.isArray(read.answers)) return "on-device output could not be parsed";
+  const ids = new Set(read.answers.map((a) => String(a.id).trim()));
+  const missing = key.filter((q) => !ids.has(q.id)).length;
+  if (missing > 0) return `on-device read missed ${missing} question${missing > 1 ? "s" : ""}`;
+  // Nano's yes/no flag for "extra questions" proved unreliable, so we only trust ids it actually read.
+  const keyIds = new Set(key.map((q) => q.id));
+  const extra = read.answers.filter((a) => !keyIds.has(String(a.id).trim()) && (a.studentAnswer ?? "").trim()).length;
+  if (extra > 0) return `page has ${extra} question${extra > 1 ? "s" : ""} not in the answer key`;
+  const low = read.answers.filter((a) => !a.studentAnswer || a.confidence === "low").length;
+  if (low / Math.max(1, key.length) >= LOW_CONFIDENCE_ESCALATION_SHARE) {
+    return `on-device was unsure about ${low} of ${key.length} answers`;
+  }
+  return null;
+}
+
+/**
+ * Hybrid grading with smart escalation:
+ *  1. Simple pages (short answers / multiple choice / ratings, up to 15 items) -> Nano reads them with a strict JSON format.
+ *  2. Pages with open answers, or longer pages -> straight to the cloud with a flexible format.
+ *  3. If Nano's read looks weak (missing items, unparseable, too unsure, unknown questions) -> re-read in the cloud.
+ * The model only reads; right/wrong is decided in code (except open answers, judged by the cloud against the teacher's model answer).
+ */
 export async function gradeWorksheetPhoto(
   file: File,
   mode: InferenceMode = InferenceMode.PREFER_ON_DEVICE,
@@ -169,70 +322,92 @@ export async function gradeWorksheetPhoto(
 ): Promise<GradeResult> {
   const { ai } = getFirebaseServices();
   const activeCloudModel = cloudModel || getCachedRuntimeConfig().cloudModel;
-  const activeQuestions = customKey && customKey.length > 0 ? customKey : sampleData.assignment.questions;
-  const compactKey = activeQuestions.map((q) => ({
-    id: q.id,
-    answer: q.correctAnswer,
-    points: q.points,
-  }));
+  const key: AnswerKeyQuestion[] =
+    customKey && customKey.length > 0 ? customKey : (sampleData.assignment.questions as AnswerKeyQuestion[]);
+  const resized = await resizeImageToBase64(file, 1024);
+  const image = { type: "inlineData" as const, inlineData: { mimeType: resized.mimeType, data: resized.data } };
+  const start = performance.now();
 
-  const prompt = [
-    "You grade a student's worksheet photo. Use ONLY the answer key.",
-    "For each question id, read the student's written answer exactly as written.",
-    "Mark correct if it matches the key (ignore case/spacing; numbers must be equal).",
-    'If unreadable, set studentAnswer="" and confidence="low".',
-    "Return ONLY valid JSON matching the schema. Do not include explanations.",
-    `Answer key: ${JSON.stringify(compactKey)}`,
+  const hasOpen = key.some((q) => q.type === "open");
+  let escalation: string | undefined;
+  if (hasOpen) escalation = "page has open-answer questions";
+  else if (key.length > ON_DEVICE_MAX_QUESTIONS) escalation = `page has ${key.length} questions (on-device limit ${ON_DEVICE_MAX_QUESTIONS})`;
+
+  // Step 1: strict on-device read for simple pages.
+  if (!escalation && mode !== InferenceMode.ONLY_IN_CLOUD) {
+    const prompt = [
+      "You read a student's handwritten worksheet photo. Do NOT grade it.",
+      `Question ids on this page: ${key.map((q) => `${q.id} (${describeType(q.type ?? "exact")})`).join("; ")}.`,
+      "For each question id, copy the student's answer exactly as written (digits, fractions like 3/4, decimals like 3.9, letters for multiple choice).",
+      "Copy the student's name from the top of the page.",
+      'If an answer is unreadable or blank, set studentAnswer="" and confidence="low".',
+      "If the page has other numbered questions that are not in the list above, also add them to answers using their number as id.",
+      "Return ONLY valid JSON matching the schema.",
+    ].join("\n");
+    const model = getGenerativeModel(ai, {
+      mode,
+      inCloudParams: {
+        model: activeCloudModel,
+        generationConfig: { temperature: 0, maxOutputTokens: 1024, responseMimeType: "application/json", responseSchema: gradeSchema },
+      },
+      onDeviceParams: {
+        createOptions: { expectedInputs: [{ type: "image" }, { type: "text" }] },
+        promptOptions: { responseConstraint: gradeJsonSchema as Record<string, unknown> },
+      },
+    });
+    const result = await model.generateContent([prompt, image]);
+    const rawJson = result.response.text();
+    let read: PageRead | null = null;
+    try { read = JSON.parse(rawJson) as PageRead; } catch { read = null; }
+    const engine = detectInferenceSource(result);
+    const weak = weakReadReason(key, read);
+    if (!weak && read) {
+      const graded = scorePage(key, read);
+      return {
+        payload: { studentName: read.studentName || "", answers: graded.answers },
+        score: graded.score,
+        maxScore: graded.maxScore,
+        engine,
+        modelUsed: engine === "on-device" ? "Gemini Nano" : activeCloudModel,
+        latencyMs: Math.round(performance.now() - start),
+        rawJson,
+      };
+    }
+    escalation = weak ?? "on-device read failed";
+  }
+
+  // Step 2: flexible cloud read (open answers judged against the teacher's model answer).
+  const cloudPrompt = [
+    "You read and check a student's handwritten worksheet photo for a teacher.",
+    "Questions (id | type | teacher's answer or model answer | points):",
+    ...key.map((q) => `${q.id} | ${q.type ?? "exact"} | ${q.correctAnswer || "(none)"} | ${q.points}`),
+    "For every question id, copy the student's answer exactly as written and give a confidence.",
+    "Only for 'open' questions: set judgement (correct/partial/incorrect) by comparing with the model answer, and a one-sentence feedback for the student.",
+    "Do not judge other question types (they are checked by the app).",
+    "If the page has other items not in the list (extra questions, ratings, comments), add them to extraItems with a short label.",
+    "Copy the student's name from the top of the page.",
   ].join("\n");
-
-  const model = getGenerativeModel(ai, {
-    mode,
+  const cloudModelInstance = getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_IN_CLOUD,
     inCloudParams: {
       model: activeCloudModel,
-      generationConfig: {
-        temperature: 0,
-        maxOutputTokens: 1024,
-        responseMimeType: "application/json",
-        responseSchema: gradeSchema,
-      },
-    },
-    onDeviceParams: {
-      createOptions: {
-        expectedInputs: [{ type: "image" }, { type: "text" }],
-      },
-      promptOptions: {
-        responseConstraint: gradeJsonSchema as Record<string, unknown>,
-      },
+      generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: flexibleCloudSchema },
     },
   });
-
-  const resized = await resizeImageToBase64(file, 1024);
-  const start = performance.now();
-  const result = await model.generateContent([
-    prompt,
-    { type: "inlineData", inlineData: { mimeType: resized.mimeType, data: resized.data } },
-  ]);
-  const latencyMs = Math.round(performance.now() - start);
-  const rawJson = result.response.text();
-  const payload = JSON.parse(rawJson) as GradePagePayload;
-
-  // Deterministic score calculation in code (never trust model arithmetic)
-  const pointsById = new Map(compactKey.map((k) => [k.id, k.points]));
-  const maxScore = compactKey.reduce((sum, k) => sum + k.points, 0);
-  const score = (payload.answers || []).reduce(
-    (sum, a) => sum + (a.correct ? pointsById.get(a.id) ?? 0 : 0),
-    0
-  );
-
-  const engine = detectInferenceSource(result);
+  const cloudResult = await cloudModelInstance.generateContent([cloudPrompt, image]);
+  const cloudRaw = cloudResult.response.text();
+  const cloudRead = JSON.parse(cloudRaw) as PageRead;
+  const graded = scorePage(key, cloudRead);
   return {
-    payload,
-    score,
-    maxScore,
-    engine,
-    modelUsed: engine === "on-device" ? "Gemini Nano" : activeCloudModel,
-    latencyMs,
-    rawJson,
+    payload: { studentName: cloudRead.studentName || "", answers: graded.answers },
+    score: graded.score,
+    maxScore: graded.maxScore,
+    engine: "cloud",
+    modelUsed: activeCloudModel,
+    latencyMs: Math.round(performance.now() - start),
+    rawJson: cloudRaw,
+    escalation,
+    extraItems: cloudRead.extraItems?.filter((x) => x.label || x.studentAnswer),
   };
 }
 
@@ -304,6 +479,63 @@ export async function gradeEssayOrOpenEndedPhoto(
     engine: "cloud",
     modelUsed: activeCloudModel,
     latencyMs,
+  };
+}
+
+const classSummarySchema = Schema.object({
+  properties: {
+    commonMistakes: Schema.array({
+      items: Schema.object({
+        properties: {
+          questionId: Schema.string(),
+          pattern: Schema.string(),
+          count: Schema.integer(),
+        },
+      }),
+    }),
+    reteachSkills: Schema.array({ items: Schema.string() }),
+    studentsNeedingHelp: Schema.array({ items: Schema.string() }),
+  },
+});
+
+export async function generateClassSummary(
+  studentsData: Array<{
+    name: string;
+    latestPct: number;
+    mistakes: Array<{ id: string; skillCode: string; expected: string; got: string }>;
+  }>,
+  cloudModel?: string
+): Promise<{ summary: ClassSummaryPayload; latencyMs: number; modelUsed: string }> {
+  const { ai } = getFirebaseServices();
+  const activeCloudModel = cloudModel || getCachedRuntimeConfig().cloudModel;
+  const start = performance.now();
+
+  const model = getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_IN_CLOUD,
+    inCloudParams: {
+      model: activeCloudModel,
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: 1024,
+        responseMimeType: "application/json",
+        responseSchema: classSummarySchema,
+      },
+    },
+  });
+
+  const prompt = [
+    "You summarize class performance for a teacher using ONLY the provided submissions and curriculum skills.",
+    `Skills: ${JSON.stringify(sampleData.assignment.skills)}`,
+    `Student submissions: ${JSON.stringify(studentsData)}`,
+    "Return up to 4 commonMistakes, up to 3 reteachSkills (include skill code), and studentsNeedingHelp (names).",
+  ].join("\n");
+
+  const res = await model.generateContent(prompt);
+  const summary = JSON.parse(res.response.text()) as ClassSummaryPayload;
+  return {
+    summary,
+    latencyMs: Math.round(performance.now() - start),
+    modelUsed: activeCloudModel,
   };
 }
 

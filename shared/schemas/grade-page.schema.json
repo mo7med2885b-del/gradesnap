@@ -12,11 +12,10 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "studentAnswer", "correct", "confidence"],
+        "required": ["id", "studentAnswer", "confidence"],
         "properties": {
           "id": { "type": "string" },
           "studentAnswer": { "type": "string" },
-          "correct": { "type": "boolean" },
           "confidence": {
             "type": "string",
             "enum": ["high", "medium", "low"]

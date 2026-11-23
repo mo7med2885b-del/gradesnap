@@ -67,7 +67,6 @@ class HybridGrader(
                     mapOf(
                         "id" to Schema.string("Question id"),
                         "studentAnswer" to Schema.string("Student written answer as written"),
-                        "correct" to Schema.boolean("True if answer matches key"),
                         "confidence" to Schema.enumeration(listOf("high", "medium", "low"))
                     )
                 )
@@ -125,16 +124,14 @@ class HybridGrader(
         key: List<KeyItem> = defaultKey,
         forceCloud: Boolean = false
     ): GradeResult {
-        val compactKey = key.joinToString(",", "[", "]") {
-            """{"id":"${it.id}","answer":"${it.answer}","points":${it.points}}"""
-        }
+        // The model only READS the page; right/wrong is decided in code against the key.
         val promptText = """
-            You grade a student's worksheet photo. Use ONLY the answer key.
-            For each question id, read the student's written answer exactly as written.
-            Mark correct if it matches the key (ignore case/spacing; numbers must be equal).
-            If unreadable, set studentAnswer="" and confidence="low".
-            Return ONLY valid JSON matching the schema. Do not include explanations.
-            Answer key: $compactKey
+            You read a student's handwritten worksheet photo. Do NOT grade it.
+            Question ids on this page: ${key.joinToString(", ") { it.id }}.
+            For each question id, copy the student's written answer exactly as written (digits, fractions like 3/4, decimals like 3.9).
+            Also copy the student's name from the top of the page.
+            If an answer is unreadable or blank, set studentAnswer="" and confidence="low".
+            Return ONLY valid JSON matching the schema.
         """.trimIndent()
 
         // Downscale large camera photos to keep prompt tokens well under the 4,000-token on-device limit
@@ -153,15 +150,26 @@ class HybridGrader(
         val latencyMs = System.currentTimeMillis() - start
 
         val raw = response.text ?: "{}"
-        val payload = runCatching { json.decodeFromString<GradePagePayload>(raw) }
+        val read = runCatching { json.decodeFromString<GradePagePayload>(raw) }
             .getOrElse { GradePagePayload() }
 
-        // Compute score deterministically in code (never trust model arithmetic)
-        val pointsById = key.associate { it.id to it.points }
+        // Deterministic grading in code: compare what was read with the answer key.
+        val readById = read.answers.associateBy { it.id.trim() }
+        val payload = GradePagePayload(
+            studentName = read.studentName,
+            answers = key.map { k ->
+                val a = readById[k.id]
+                val written = a?.studentAnswer?.trim().orEmpty()
+                GradedAnswer(
+                    id = k.id,
+                    studentAnswer = written,
+                    correct = isAnswerCorrect(written, k.answer),
+                    confidence = if (written.isEmpty()) "low" else (a?.confidence ?: "medium")
+                )
+            }
+        )
         val maxScore = key.sumOf { it.points }
-        val score = payload.answers.sumOf { ans ->
-            if (ans.correct) pointsById[ans.id] ?: 0 else 0
-        }
+        val score = payload.answers.zip(key).sumOf { (a, k) -> if (a.correct) k.points else 0 }
 
         val engine = if (response.inferenceSource == InferenceSource.ON_DEVICE) "on-device" else "cloud"
         Log.i("GradeSnapSpike", "engine=$engine latency=${latencyMs}ms score=$score/$maxScore raw=$raw")
@@ -183,6 +191,21 @@ class HybridGrader(
                 cloudFallbackModel.generateContent(input)
             }
         }
+
+    private fun normalizeAnswer(s: String) =
+        s.lowercase().replace(Regex("\\s+"), "").replace(',', '.')
+
+    /** Exact match after normalizing; numeric keys also accept equal numbers ("3.50" = "3.5").
+     *  Fraction keys need the same written fraction, since simplifying is part of the skill. */
+    fun isAnswerCorrect(studentAnswer: String, key: String): Boolean {
+        val a = normalizeAnswer(studentAnswer)
+        val k = normalizeAnswer(key)
+        if (a.isEmpty()) return false
+        if (a == k) return true
+        val num = Regex("^-?\\d+(\\.\\d+)?$")
+        if (num.matches(a) && num.matches(k)) return kotlin.math.abs(a.toDouble() - k.toDouble()) < 1e-9
+        return false
+    }
 
     private fun resizeForNano(src: Bitmap, maxDim: Int): Bitmap {
         val w = src.width

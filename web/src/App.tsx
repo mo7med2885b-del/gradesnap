@@ -16,7 +16,9 @@ import {
   Languages,
   LayoutDashboard,
   Loader2,
+  MinusCircle,
   Plus,
+  Star,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -41,6 +43,7 @@ import {
   gradeWorksheetPhoto,
   synthesizeVoiceNote,
   type AnswerKeyQuestion,
+  type QuestionType,
   type EssayGradeResult,
   type GradeResult,
 } from "./hybridAi";
@@ -231,7 +234,7 @@ export default function App() {
           ) ?? selectedStudent;
         const pct = Math.round((res.score / Math.max(1, res.maxScore)) * 100);
         const wrong = res.payload.answers
-          .filter((a) => !a.correct)
+          .filter((a) => a.graded !== false && !a.correct)
           .map((a) => {
             const q = answerKey.find((item) => item.id === a.id);
             return {
@@ -704,7 +707,7 @@ export default function App() {
                     onClick={() =>
                       setAnswerKey((prev) => [
                         ...prev,
-                        { id: String(prev.length + 1), prompt: "", correctAnswer: "", points: 1, skillCode: "CUSTOM" },
+                        { id: String(prev.length + 1), prompt: "", correctAnswer: "", points: 1, skillCode: "CUSTOM", type: "exact" },
                       ])
                     }
                   >
@@ -712,7 +715,7 @@ export default function App() {
                   </button>
                 </div>
                 {answerKey.map((q, idx) => (
-                  <div key={q.id + "-" + idx} style={{ display: "grid", gridTemplateColumns: "54px 1fr 140px 100px 36px", gap: 8, alignItems: "center" }}>
+                  <div key={q.id + "-" + idx} style={{ display: "grid", gridTemplateColumns: "54px 1fr 132px 140px 100px 36px", gap: 8, alignItems: "center" }}>
                     <input
                       className="select"
                       style={{ borderRadius: 10, padding: "0 8px" }}
@@ -731,6 +734,22 @@ export default function App() {
                       }
                       placeholder="Question prompt"
                     />
+                    <select
+                      className="select"
+                      style={{ borderRadius: 10 }}
+                      value={q.type ?? "exact"}
+                      aria-label="Question type"
+                      onChange={(e) =>
+                        setAnswerKey((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, type: e.target.value as QuestionType } : item))
+                        )
+                      }
+                    >
+                      <option value="exact">Short answer</option>
+                      <option value="choice">Multiple choice</option>
+                      <option value="rating">Rating (not graded)</option>
+                      <option value="open">Open answer (cloud)</option>
+                    </select>
                     <input
                       className="select"
                       style={{ borderRadius: 10 }}
@@ -738,7 +757,7 @@ export default function App() {
                       onChange={(e) =>
                         setAnswerKey((prev) => prev.map((item, i) => (i === idx ? { ...item, correctAnswer: e.target.value } : item)))
                       }
-                      placeholder="Answer"
+                      placeholder={q.type === "open" ? "Model answer" : q.type === "rating" ? "Scale, e.g. 1-5" : "Answer"}
                     />
                     <input
                       className="select"
@@ -863,22 +882,50 @@ export default function App() {
                   </strong>
                 </div>
 
+                {gradeResult.escalation && (
+                  <div className="card-desc" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <ArrowRight size={14} /> Sent to cloud: {gradeResult.escalation}
+                  </div>
+                )}
+
                 <div className="answers-list">
                   {gradeResult.payload.answers.map((a) => {
                     const lowConf = a.confidence !== "high";
+                    const partial = a.type === "open" && !a.correct && (a.awardedPoints ?? 0) > 0;
                     return (
                       <div key={a.id} className={`answer-row ${lowConf ? "low-conf" : ""}`}>
-                        <span>
-                          <strong>Q{a.id}</strong> · {a.studentAnswer || "Blank"}
+                        <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span>
+                            <strong>Q{a.id}</strong> · {a.studentAnswer || "Blank"}
+                          </span>
+                          {a.feedback && <span className="card-desc">{a.feedback}</span>}
                         </span>
                         <span className="answer-meta">
                           {lowConf && <AlertTriangle size={14} color="#9a3412" />}
-                          <span className="card-desc">{a.confidence}</span>
-                          {a.correct ? <CheckCircle2 size={16} color="#059669" /> : <XCircle size={16} color="#dc2626" />}
+                          <span className="card-desc">{a.type === "rating" ? "rating" : a.confidence}</span>
+                          {a.graded === false ? (
+                            <Star size={16} color="#64748b" aria-label="Not graded" />
+                          ) : a.correct ? (
+                            <CheckCircle2 size={16} color="#059669" aria-label="Correct" />
+                          ) : partial ? (
+                            <MinusCircle size={16} color="#b45309" aria-label="Partly correct" />
+                          ) : (
+                            <XCircle size={16} color="#dc2626" aria-label="Incorrect" />
+                          )}
                         </span>
                       </div>
                     );
                   })}
+                  {gradeResult.extraItems?.map((x, i) => (
+                    <div key={`extra-${i}`} className="answer-row">
+                      <span>
+                        <strong>{x.label || "Extra"}</strong> · {x.studentAnswer || "Blank"}
+                      </span>
+                      <span className="answer-meta">
+                        <span className="card-desc">not in key</span>
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </>
             )}
