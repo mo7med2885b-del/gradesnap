@@ -150,6 +150,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     var cloudOnly by remember { mutableStateOf(false) }
     var essayMode by remember { mutableStateOf(false) }
     var keySheet by remember { mutableStateOf(false) }
+    var rubric by remember { mutableStateOf("") }
     var answerKey by remember { mutableStateOf(listOf<KeyItem>()) }
     var essays by remember { mutableStateOf<List<Pair<EssayResult?, String?>>>(emptyList()) }
     var cloudModel by remember { mutableStateOf("gemini-3.5-flash-lite") }
@@ -290,7 +291,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 busy = true; errorMsg = null
                 essays = uris.map { null to null }
                 uris.forEachIndexed { i, uri ->
-                    val out = runCatching { gradeEssay(withContext(Dispatchers.IO) { decodeUri(uri) }, cloudModel) }
+                    val out = runCatching { gradeEssay(withContext(Dispatchers.IO) { decodeUri(uri) }, cloudModel, rubric) }
                     essays = essays.toMutableList().also { it[i] = out.getOrNull() to out.exceptionOrNull()?.let { e -> friendly(e) } }
                 }
                 busy = false
@@ -660,6 +661,12 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     }
                                 }
                             }
+                            if (essayMode) OutlinedTextField(
+                                value = rubric, onValueChange = { rubric = it }, singleLine = true,
+                                placeholder = { Text("Topic or rubric (optional)", color = Color(0xFFA1A1AA)) },
+                                shape = PillShape, modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = Color.White, unfocusedBorderColor = Color(0xFF3A3A3C))
+                            )
                             if (!essayMode) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(shape = PillShape, color = Color(0xFF3A3A3C), modifier = Modifier.clickable(enabled = !busy) { keySheet = true }) {
                                     Text("Key ${answerKey.size}", Modifier.padding(horizontal = 16.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFD4D4D8))
