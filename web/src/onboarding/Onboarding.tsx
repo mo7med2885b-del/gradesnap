@@ -191,6 +191,13 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
         </div>
         <div className="ob-brand-body">
           <h1 className="ob-headline">Grade the stack tonight. Reach every parent tomorrow.</h1>
+          <img
+            className="ob-art"
+            src="/onboarding-art.jpg"
+            alt="A phone scanning a handwritten worksheet next to a laptop showing class charts"
+            width={720}
+            height={720}
+          />
           <ul className="ob-points">
             <li>
               <span className="ob-point-icon"><Cpu size={17} /></span>
