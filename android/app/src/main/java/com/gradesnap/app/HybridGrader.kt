@@ -3,13 +3,14 @@ package com.gradesnap.app
 import android.graphics.Bitmap
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.ai.DownloadStatus
+import com.google.firebase.ai.InferenceMode
+import com.google.firebase.ai.InferenceSource
+import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
-import com.google.firebase.ai.ondevice.DownloadStatus
 import com.google.firebase.ai.ondevice.OnDeviceModelStatus
 import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.type.InferenceMode
-import com.google.firebase.ai.type.InferenceSource
-import com.google.firebase.ai.type.OnDeviceConfig
+import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -44,8 +45,9 @@ data class GradeResult(
 
 data class KeyItem(val id: String, val answer: String, val points: Int = 1)
 
+@OptIn(PublicPreviewAPI::class)
 class HybridGrader(
-    private val cloudModelName: String = "gemini-3.8-flash"
+    private val cloudModelName: String = "gemini-3.5-flash-lite"
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
