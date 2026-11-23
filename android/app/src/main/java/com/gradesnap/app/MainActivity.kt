@@ -184,6 +184,25 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
         )
     }
     val classTitle = classData?.profile?.className ?: "Grade 5 Maths · Room 3"
+
+    // Follow the class's saved pages live: the web app writes to the same place, so both stay in sync.
+    var subs by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    DisposableEffect(classData?.profile?.classId) {
+        val reg = classData?.profile?.classId?.let { id ->
+            Firebase.firestore.collection("classes").document(id).collection("submissions")
+                .addSnapshotListener { snap, _ ->
+                    subs = snap?.documents?.map { it.data ?: emptyMap() }
+                        ?.sortedBy { (it["gradedAt"] as? Number)?.toLong() ?: 0L } ?: emptyList()
+                }
+        }
+        onDispose { reg?.remove() }
+    }
+    LaunchedEffect(subs) {
+        if (classData != null) {
+            val last = subs.associate { (it["studentId"] as? String ?: "") to ((it["pct"] as? Number)?.toInt() ?: -1) }
+            roster = roster.map { it.copy(scorePct = last[it.id] ?: -1) }
+        }
+    }
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var batch by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
     var selectedBatchIndex by remember { mutableStateOf<Int?>(null) }
@@ -449,34 +468,41 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
 
             when (activeTab) {
                 AppTab.HOME -> {
-                    // Same sections as the web "Class Overview", stacked for a phone.
+                    // Same sections as the web "Overview", stacked for a phone.
                     val graded = roster.filter { it.scorePct >= 0 }
                     val classAvg = if (graded.isEmpty()) 0 else graded.map { it.scorePct }.average().toInt()
                     val needHelp = graded.filter { it.scorePct < 70 }.sortedBy { it.scorePct }
+                    val onDeviceShown = if (classData != null) subs.count { it["engine"] == "on-device" } else onDeviceCount
+                    // Skills come from the saved pages (shared with the web); the sample class uses fixed demo values.
+                    val skillStats: List<Pair<String, Int>> = if (classData != null) {
+                        val t = mutableMapOf<String, IntArray>()
+                        subs.forEach { s ->
+                            @Suppress("UNCHECKED_CAST")
+                            (s["answers"] as? List<Map<String, Any?>>)?.forEach { a ->
+                                val code = (a["skillCode"] as? String) ?: "GEN"
+                                val c = t.getOrPut(code) { IntArray(2) }
+                                c[1]++; if (a["correct"] == true) c[0]++
+                            }
+                        }
+                        t.map { (k, v) -> k to (v[0] * 100 / maxOf(1, v[1])) }
+                    } else listOf("M5.MUL" to 84, "M5.DIV" to 77, "M5.FRC" to 55, "M5.DEC" to 65)
                     Column(
                         Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text("Class Overview", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                        Text("Overview", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
 
-                        // Dark hero card (web: hero-card)
                         Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(shape = PillShape, color = Lilac) {
-                                    Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = Frame, modifier = Modifier.size(13.dp))
-                                        Text("Firebase AI Logic · Hybrid", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Frame)
-                                    }
-                                }
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        "Grade papers privately on-device. Send reports in every parent's language.",
+                                        "Grade on the device. Tell every parent.",
                                         color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
                                         lineHeight = 24.sp, modifier = Modifier.weight(1f)
                                     )
                                     androidx.compose.foundation.Image(
                                         painter = androidx.compose.ui.res.painterResource(R.drawable.art_grading),
-                                        contentDescription = "Phone scanning a worksheet",
+                                        contentDescription = null,
                                         modifier = Modifier.size(104.dp).clip(RoundedCornerShape(20.dp))
                                     )
                                 }
@@ -488,50 +514,54 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                 ) {
                                     Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Grade worksheets", fontWeight = FontWeight.Bold)
+                                    Text("Grade papers", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
 
-                        // Pastel stat cards (web: stats-strip)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            MetricTile(Modifier.weight(1f), "Graded on device (\$0)", "$onDeviceCount pages", Icons.Rounded.Memory, EmeraldSoft)
-                            MetricTile(Modifier.weight(1f), "Class average", "$classAvg%", Icons.Rounded.TrendingUp, Lilac)
+                            MetricTile(Modifier.weight(1f), "Graded on-device", "$onDeviceShown", Icons.Rounded.Memory, EmeraldSoft)
+                            MetricTile(Modifier.weight(1f), "Class average", if (graded.isEmpty()) "–" else "$classAvg%", Icons.Rounded.TrendingUp, Lilac)
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            MetricTile(Modifier.weight(1f), "Students tracked", "${roster.size} profiles", Icons.Rounded.Groups, Cream)
-                            MetricTile(Modifier.weight(1f), "Cloud calls", "$cloudCount", Icons.Rounded.CloudDone, SteelSoft)
+                            MetricTile(Modifier.weight(1f), "Students", "${roster.size}", Icons.Rounded.Groups, Cream)
+                            MetricTile(Modifier.weight(1f), "With grades", "${graded.size}", Icons.Rounded.CloudDone, SteelSoft)
                         }
 
-                        // Curriculum skill mastery (web: card)
-                        Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Curriculum Skill Mastery", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = InkDark, modifier = Modifier.weight(1f))
-                                    Surface(shape = PillShape, color = FieldGrey) {
-                                        Text("4 skills", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = InkMuted)
-                                    }
+                        if (graded.isEmpty()) {
+                            Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = InkMuted, modifier = Modifier.size(30.dp))
+                                    Text("No grades yet", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
                                 }
-                                SkillBarRow("M5.MUL · Multiplication", 84, EmeraldTeal)
-                                SkillBarRow("M5.DIV · Division", 77, SteelBlue)
-                                SkillBarRow("M5.FRC · Fractions", 55, Frame)
-                                SkillBarRow("M5.DEC · Decimals", 65, Color(0xFF3F6E95))
                             }
-                        }
-
-                        // Attention required (web: card with student list)
-                        Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = WarnText, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Attention Required (${needHelp.size})", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = InkDark, modifier = Modifier.weight(1f))
-                                    Surface(shape = PillShape, color = SteelSoft, modifier = Modifier.clickable { activeTab = AppTab.STUDENTS }) {
-                                        Text("All students", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SteelBlue)
+                        } else {
+                            Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Skills", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = InkDark, modifier = Modifier.weight(1f))
+                                        Surface(shape = PillShape, color = FieldGrey) {
+                                            Text("${skillStats.size}", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = InkMuted)
+                                        }
                                     }
+                                    val tones = listOf(EmeraldTeal, SteelBlue, Frame, Color(0xFF3F6E95))
+                                    skillStats.forEachIndexed { i, (code, pct) -> SkillBarRow(code, pct, tones[i % tones.size]) }
                                 }
-                                Text("Students under 70%: open them to see their progress.", fontSize = 12.5.sp, color = InkMuted)
-                                needHelp.forEach { s -> StudentRow(s, onClick = { activeTab = AppTab.STUDENTS }) }
+                            }
+
+                            Surface(shape = CardShape, color = SurfaceWhite, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = WarnText, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Needs attention", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = InkDark, modifier = Modifier.weight(1f))
+                                        Surface(shape = PillShape, color = SteelSoft, modifier = Modifier.clickable { activeTab = AppTab.STUDENTS }) {
+                                            Text("All", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SteelBlue)
+                                        }
+                                    }
+                                    if (needHelp.isEmpty()) Text("Everyone is above 70%.", fontSize = 13.sp, color = InkMuted)
+                                    needHelp.forEach { s -> StudentRow(s, onClick = { activeTab = AppTab.STUDENTS }) }
+                                }
                             }
                         }
                         Spacer(Modifier.height(4.dp))
@@ -545,7 +575,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                             Column {
                                 Text("Grade worksheets", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(
-                                    "Snap a page or pick as many photos as you like",
+                                    "Snap one page or pick many",
                                     color = Color(0xFFA1A1AA), fontSize = 12.5.sp
                                 )
                             }
@@ -650,7 +680,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                 Text("Ready to Grade", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Tap Photos to pick one or many worksheets, or Snap to photograph a page. Each page is graded on this phone with Gemini Nano.",
+                                    "Add worksheets to grade",
                                     fontSize = 13.sp,
                                     color = InkMuted
                                 )
@@ -845,10 +875,10 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Hybrid AI Diagnostics", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
-                            Text("On-Device Gemini Nano 4: $nanoStatus", fontSize = 13.5.sp, color = InkMuted)
-                            Text("Remote Config Cloud Model: $cloudModel", fontSize = 13.5.sp, color = InkMuted)
-                            Text("Inference Mode: PREFER_ON_DEVICE (auto cloud fallback)", fontSize = 13.5.sp, color = InkMuted)
+                            Text("Nano", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
+                            Text(nanoStatus, fontSize = 13.5.sp, color = InkMuted)
+                            Text("Cloud: $cloudModel", fontSize = 13.5.sp, color = InkMuted)
+                            
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
                                     onClick = {
@@ -1025,8 +1055,8 @@ private fun BatchProgressCard(
                         fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkDark
                     )
                     Text(
-                        if (onDevice) "Gemini Nano on this phone · \$0 · photos stay here"
-                        else "Cloud Gemini · this phone has no Nano",
+                        if (onDevice) "On this phone · \$0"
+                        else "Cloud",
                         fontSize = 12.sp, color = InkMuted
                     )
                 }

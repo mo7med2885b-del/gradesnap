@@ -201,19 +201,19 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
           <ul className="ob-points">
             <li>
               <span className="ob-point-icon"><Cpu size={17} /></span>
-              <span><strong>Grades on your device.</strong> Gemini Nano reads handwriting on your phone or laptop: free, private, works offline.</span>
+              <span><strong>Grades on your device.</strong> Free, private, offline.</span>
             </li>
             <li>
               <span className="ob-point-icon"><Languages size={17} /></span>
-              <span><strong>Reports in every parent's language.</strong> Cloud Gemini writes, translates and reads each report aloud.</span>
+              <span><strong>Reports in every language.</strong> Written and read aloud.</span>
             </li>
             <li>
               <span className="ob-point-icon"><Database size={17} /></span>
-              <span><strong>Your class, saved by Firebase.</strong> Sign in on phone or web and your class is there, even offline.</span>
+              <span><strong>One class.</strong> Same on phone and web.</span>
             </li>
           </ul>
         </div>
-        <p className="ob-brand-foot">Firebase AI Logic · Authentication · Cloud Firestore · App Check</p>
+        <p className="ob-brand-foot" hidden>Firebase AI Logic · Authentication · Cloud Firestore · App Check</p>
       </aside>
 
       <main className="ob-main">
@@ -234,7 +234,7 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
           {step === "account" && (
             <>
               <h2 className="ob-title">{authMode === "signup" ? "Create your teacher account" : "Welcome back"}</h2>
-              <p className="ob-sub">Your classes and grades are saved securely in Firebase.</p>
+              
 
               <button className="ob-btn ob-btn-google" onClick={onGoogle} disabled={busy}>
                 <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
@@ -299,7 +299,7 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
           {step === "profile" && (
             <>
               <h2 className="ob-title">Tell us about you</h2>
-              <p className="ob-sub">This sets up your gradebook and the default language for parent reports.</p>
+              
               <div className="ob-grid">
                 <label className="ob-field ob-span-2">
                   <span className="ob-label">Your name</span>
@@ -358,7 +358,7 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
           {step === "class" && (
             <>
               <h2 className="ob-title">Add your class</h2>
-              <p className="ob-sub">Add each student and the language their parents read. You can paste a list from a spreadsheet.</p>
+              
               <label className="ob-field">
                 <span className="ob-label">Class name</span>
                 <input className="ob-input" value={className} onChange={(e) => setClassName(e.target.value)} placeholder={`${grade || "Grade 5"} ${subject} — Room 3`} />
@@ -428,9 +428,9 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
                 {saved.profile.className} · {saved.students.length} student{saved.students.length === 1 ? "" : "s"}
               </p>
               <ul className="ob-summary">
-                <li><Database size={16} /> Saved in Cloud Firestore, available offline and on your phone</li>
-                <li><Cpu size={16} /> Worksheets are graded on your device when Gemini Nano is available</li>
-                <li><Languages size={16} /> Parent reports default to {saved.profile.defaultParentLanguage}</li>
+                <li><Database size={16} /> Saved. Same class on your phone.</li>
+                <li><Cpu size={16} /> Graded on your device</li>
+                <li><Languages size={16} /> Reports in {saved.profile.defaultParentLanguage}</li>
               </ul>
               <button className="ob-btn ob-btn-primary" onClick={() => onFinished(saved)}>
                 Open my class <ArrowRight size={16} />

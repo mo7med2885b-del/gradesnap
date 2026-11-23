@@ -172,7 +172,7 @@ fun OnboardingScreen(
 
                 when (step) {
                     Step.ACCOUNT -> {
-                        Title(if (signUp) "Create your account" else "Welcome back", "One account for phone and web.")
+                        Title(if (signUp) "Create your account" else "Welcome back", "")
                         GhostPill("Continue with Google", Icons.Rounded.AccountCircle, enabled = !busy) {
                             run {
                                 val user = googleSignIn(ctx)
@@ -212,7 +212,7 @@ fun OnboardingScreen(
                     }
 
                     Step.PROFILE -> {
-                        Title("Tell us about you", "This sets up your gradebook and the default language for parent reports.")
+                        Title("About you", "")
                         Field("Your name", name, { name = it }, Icons.Rounded.Person, placeholder = "e.g. Ms. Wanjiru Kamau")
                         Picker("Role", role, ROLES) { role = it }
                         Field("School", school, { school = it }, Icons.Rounded.School, placeholder = "School name")
@@ -231,7 +231,7 @@ fun OnboardingScreen(
                     }
 
                     Step.CLASS -> {
-                        Title("Add your class", "Add each student and the language their parents read. You can paste a list.")
+                        Title("Your class", "")
                         Field("Class name", className, { className = it }, null, placeholder = "$grade $subject — Room 3")
                         val valid = students.filter { it.firstName.isNotBlank() }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -291,9 +291,9 @@ fun OnboardingScreen(
                             Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF14532D), modifier = Modifier.size(26.dp))
                         }
                         Title("Your class is ready", "${s.profile.className} · ${s.students.size} student${if (s.students.size == 1) "" else "s"}")
-                        SummaryRow(Icons.Rounded.CloudDone, "Saved in Cloud Firestore: open it on the web too", OSky)
-                        SummaryRow(Icons.Rounded.Memory, "Worksheets are graded on this phone with Gemini Nano", OLilac)
-                        SummaryRow(Icons.Rounded.Translate, "Parent reports default to ${s.profile.defaultParentLanguage}", OMint)
+                        SummaryRow(Icons.Rounded.CloudDone, "Saved. Same class on the web.", OSky)
+                        SummaryRow(Icons.Rounded.Memory, "Graded on this phone", OLilac)
+                        SummaryRow(Icons.Rounded.Translate, "Reports in ${s.profile.defaultParentLanguage}", OMint)
                         PrimaryPill("Open my class", trailing = Icons.Rounded.ArrowForward, modifier = Modifier.fillMaxWidth()) { onFinished(s) }
                     }
                 }
@@ -311,7 +311,7 @@ fun OnboardingScreen(
 private fun Title(title: String, sub: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = OInk, lineHeight = 28.sp)
-        Text(sub, fontSize = 13.5.sp, color = OMuted, lineHeight = 19.sp)
+        if (sub.isNotBlank()) Text(sub, fontSize = 13.5.sp, color = OMuted, lineHeight = 19.sp)
     }
 }
 
