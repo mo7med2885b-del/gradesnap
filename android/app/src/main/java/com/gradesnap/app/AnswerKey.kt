@@ -67,3 +67,15 @@ fun AnswerKeySheet(key: List<KeyItem>, onChange: (List<KeyItem>) -> Unit, onDism
         }
     }
 }
+
+/** Same blank worksheet the web "Print sheet" opens, printed or saved as PDF through Android's own print dialog. */
+fun printWorksheet(context: android.content.Context) {
+    val web = android.webkit.WebView(context)
+    web.webViewClient = object : android.webkit.WebViewClient() {
+        override fun onPageFinished(view: android.webkit.WebView, url: String?) {
+            val pm = context.getSystemService(android.content.Context.PRINT_SERVICE) as android.print.PrintManager
+            pm.print("GradeSnap worksheet", view.createPrintDocumentAdapter("GradeSnap worksheet"), android.print.PrintAttributes.Builder().build())
+        }
+    }
+    web.loadUrl("https://gradesnap-5a26a.web.app/worksheet-template.html")
+}
