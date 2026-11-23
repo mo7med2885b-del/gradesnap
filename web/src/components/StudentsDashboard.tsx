@@ -24,8 +24,8 @@ type Sort = "attention" | "name" | "best";
 
 const statusClass: Record<Status, string> = { new: "", help: "pill-warn", up: "pill-local", down: "pill-warn", steady: "pill-cloud" };
 
-function Trend({ delta, status }: { delta: number; status: Status }) {
-  if (status === "new") return <span className="trend flat">–</span>;
+function Trend({ delta, status, count }: { delta: number; status: Status; count: number }) {
+  if (status === "new" || count < 2) return <span className="trend flat">{status === "new" ? "–" : ""}</span>;
   if (delta >= 3) return <span className="trend up"><TrendingUp size={13} /> +{delta}</span>;
   if (delta <= -3) return <span className="trend down"><TrendingDown size={13} /> {delta}</span>;
   return <span className="trend flat"><Minus size={13} /> {delta === 0 ? "0" : delta > 0 ? `+${delta}` : delta}</span>;
@@ -119,7 +119,7 @@ export default function StudentsDashboard({ students, subs, reports, skills, sel
               </div>
               <div className="sd-card-bot">
                 <span className={`pill ${statusClass[p.status]}`}>{STATUS_LABEL[p.status]}</span>
-                <Trend delta={p.delta} status={p.status} />
+                <Trend delta={p.delta} status={p.status} count={p.count} />
               </div>
             </button>
           ))}
@@ -145,7 +145,7 @@ export default function StudentsDashboard({ students, subs, reports, skills, sel
 
             <div className="sd-kpis">
               <div><span>Latest</span><strong>{sp.latest === undefined ? "–" : `${sp.latest}%`}</strong></div>
-              <div><span>Change</span><strong><Trend delta={sp.delta} status={sp.status} /></strong></div>
+              <div><span>Change</span><strong><Trend delta={sp.delta} status={sp.status} count={sp.count} /></strong></div>
               <div><span>Average</span><strong>{sp.avg === undefined ? "–" : `${sp.avg}%`}</strong></div>
               <div><span>Pages</span><strong>{sp.count}</strong></div>
             </div>

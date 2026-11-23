@@ -182,7 +182,7 @@ private fun Spark(values: List<Int>, color: Color, modifier: Modifier = Modifier
 @Composable
 private fun TrendText(p: Perf) {
     val (txt, col) = when {
-        p.status == Status.NEW -> "–" to SMuted
+        p.status == Status.NEW || p.count < 2 -> "" to SMuted
         p.delta >= 3 -> "▲ +${p.delta}" to SGreen
         p.delta <= -3 -> "▼ ${p.delta}" to SWarnText
         else -> "• ${p.delta}" to SMuted
@@ -434,16 +434,35 @@ fun StudentDialog(
     var avatar by remember { mutableStateOf(initial?.let { avatarIdFor(it.id, it.avatar) } ?: nextAvatar(usedAvatars)) }
     var langOpen by remember { mutableStateOf(false) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = Color.White, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(if (initial == null) "Add student" else "Edit student", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = SInk)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        Surface(shape = RoundedCornerShape(28.dp), color = Color.White, modifier = Modifier.fillMaxWidth().systemBarsPadding().imePadding().padding(16.dp)) {
+          Column {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (initial == null) "Add student" else "Edit student", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = SInk, modifier = Modifier.weight(1f))
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close", tint = SMuted) }
+                    Button(
+                        onClick = { onSave(first.trim(), last.trim(), lang, avatar, false) }, enabled = first.isNotBlank(), shape = SPill,
+                        colors = ButtonDefaults.buttonColors(containerColor = SInk, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
+                    ) { Text(if (initial == null) "Add" else "Save", fontWeight = FontWeight.Bold) }
+                }
                 val colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.White, unfocusedContainerColor = SField,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = SInk
                 )
-                TextField(first, { first = it }, singleLine = true, placeholder = { Text("First name") }, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
-                TextField(last, { last = it }, singleLine = true, placeholder = { Text("Last name") }, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
+                TextField(
+                    first, { first = it }, singleLine = true, placeholder = { Text("First name") }, shape = RoundedCornerShape(14.dp), colors = colors,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextField(
+                    last, { last = it }, singleLine = true, placeholder = { Text("Last name") }, shape = RoundedCornerShape(14.dp), colors = colors,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focus.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Box {
                     Row(
                         Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(14.dp)).background(SField).clickable { langOpen = true }.padding(horizontal = 16.dp),
@@ -471,15 +490,9 @@ fun StudentDialog(
                         repeat(5 - rowIds.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = onDismiss, shape = SPill, modifier = Modifier.weight(1f).height(50.dp)) { Text("Cancel") }
-                    Button(
-                        onClick = { onSave(first.trim(), last.trim(), lang, avatar, false) }, enabled = first.isNotBlank(), shape = SPill,
-                        colors = ButtonDefaults.buttonColors(containerColor = SInk, contentColor = Color.White),
-                        modifier = Modifier.weight(1.4f).height(50.dp)
-                    ) { Text(if (initial == null) "Add student" else "Save", fontWeight = FontWeight.Bold) }
-                }
+                Spacer(Modifier.height(4.dp))
             }
+          }
         }
     }
 }

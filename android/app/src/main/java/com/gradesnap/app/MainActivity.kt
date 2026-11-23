@@ -359,7 +359,8 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     fun saveSubmissionToFirestore(
         r: GradeResult,
         answerOverrides: Map<String, Boolean> = overrides,
-        key: Int = selectedBatchIndex ?: -1
+        key: Int = selectedBatchIndex ?: -1,
+        announce: Boolean = true
     ): Boolean {
         val matched = studentFor(key, r) ?: run {
             errorMsg = "Choose which student this page belongs to, then save."
@@ -407,7 +408,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 Firebase.firestore.collection("teachers").document(uid).collection("submissions")
             // Not awaited: offline writes queue on the phone and sync later.
             col.document().set(data).addOnFailureListener { e -> errorMsg = "Could not save: ${e.message}" }
-            syncMsg = "Saved ${matched.name} · $finalScore/${r.maxScore}"
+            if (announce) syncMsg = "Saved ${matched.name} · $finalScore/${r.maxScore}"
         }
         return true
     }
@@ -659,12 +660,12 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                             batch.filter { it.result != null && !it.saved }.forEach { item ->
                                                 if (studentFor(item.index, item.result) == null) { missing++; return@forEach }
                                                 val ov = if (item.index == selectedBatchIndex) overrides else emptyMap()
-                                                if (saveSubmissionToFirestore(item.result!!, ov, item.index)) {
+                                                if (saveSubmissionToFirestore(item.result!!, ov, item.index, announce = false)) {
                                                     updateBatch(item.index) { it.copy(saved = true) }
                                                     savedNow++
                                                 }
                                             }
-                                            syncMsg = if (savedNow > 0) "Saved $savedNow page(s) · they sync when online" else null
+                                            syncMsg = if (savedNow > 0) "Saved $savedNow ${if (savedNow == 1) "page" else "pages"}" else null
                                             errorMsg = if (missing > 0) "$missing page(s) need a student: tap the page, then choose." else null
                                         },
                                         shape = PillShape,
