@@ -18,6 +18,7 @@ import {
   Languages,
   LayoutDashboard,
   Loader2,
+  LogOut,
   Plus,
   Printer,
   Share2,
@@ -51,6 +52,7 @@ import {
   type GradeResult,
 } from "./hybridAi";
 import sampleData from "../../shared/sample-class/sample-assignment.json";
+import type { TeacherClass } from "./onboarding/teacherProfile";
 
 type TabId = "overview" | "students" | "grade" | "reports" | "summary";
 
@@ -100,7 +102,24 @@ const INITIAL_STUDENTS: StudentRecord[] = sampleData.students.map((s, idx) => {
   };
 });
 
-export default function App() {
+interface AppProps {
+  /** The signed-in teacher's saved class. Without it the app shows the built-in sample class. */
+  classData?: TeacherClass;
+  onSignOut?: () => void;
+}
+
+function rosterToStudents(data?: TeacherClass): StudentRecord[] {
+  if (!data || data.students.length === 0) return INITIAL_STUDENTS;
+  // A new class starts with no history: graphs fill in as worksheets are graded.
+  return data.students.map((s) => ({
+    ...s,
+    quizHistory: [],
+    skillScores: {},
+    recentMistakes: [],
+  }));
+}
+
+export default function App({ classData, onSignOut }: AppProps = {}) {
   const sharedToken = new URLSearchParams(window.location.search).get("report");
   const [sharedReport, setSharedReport] = useState<SharedReportDoc | null>(null);
   const [sharedLoading, setSharedLoading] = useState(Boolean(sharedToken));
@@ -108,8 +127,9 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tab, setTab] = useState<TabId>("overview");
-  const [students, setStudents] = useState<StudentRecord[]>(INITIAL_STUDENTS);
-  const [selectedStudentId, setSelectedStudentId] = useState<string>(INITIAL_STUDENTS[0].id);
+  const [initialStudents] = useState(() => rosterToStudents(classData));
+  const [students, setStudents] = useState<StudentRecord[]>(initialStudents);
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(initialStudents[0].id);
 
   const [nanoState, setNanoState] = useState<string>("checking");
   const [nanoLabel, setNanoLabel] = useState("Checking Chrome Nano...");
@@ -128,7 +148,7 @@ export default function App() {
   const [cloudCount, setCloudCount] = useState(0);
   const [reportsCount, setReportsCount] = useState(0);
 
-  const [lang, setLang] = useState(INITIAL_STUDENTS[0].parentLanguage);
+  const [lang, setLang] = useState(initialStudents[0].parentLanguage);
   const [reportBusy, setReportBusy] = useState(false);
   const [translatedReport, setTranslatedReport] = useState<string | null>(null);
   const [reportMeta, setReportMeta] = useState<string | null>(null);
@@ -449,8 +469,10 @@ export default function App() {
 
         <div className="class-switcher">
           <div className="class-switcher-label">Active Class</div>
-          <div className="class-switcher-name">{sampleData.classInfo.name}</div>
-          <div className="card-desc" style={{ fontSize: 11.5 }}>{sampleData.assignment.title}</div>
+          <div className="class-switcher-name">{classData?.profile.className ?? sampleData.classInfo.name}</div>
+          <div className="card-desc" style={{ fontSize: 11.5 }}>
+            {classData ? `${classData.profile.displayName} · ${classData.profile.school}` : `Sample class · ${sampleData.assignment.title}`}
+          </div>
         </div>
 
         <button className="btn btn-primary" style={{ width: "100%" }} onClick={() => setTab("grade")}>
@@ -495,6 +517,11 @@ export default function App() {
           <span className="pill">
             <ShieldCheck size={13} /> App Check · {cloudCount}/{runtimeCfg?.dailyCloudGradingCap ?? 30} cloud
           </span>
+          {onSignOut && (
+            <button className="btn btn-secondary" style={{ width: "100%", height: 34 }} onClick={onSignOut}>
+              <LogOut size={14} /> {classData ? "Sign out" : "Leave sample class"}
+            </button>
+          )}
         </div>
       </aside>
 
