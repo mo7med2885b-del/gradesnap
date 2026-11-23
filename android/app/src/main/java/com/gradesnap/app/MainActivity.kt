@@ -1,11 +1,14 @@
 package com.gradesnap.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -111,6 +114,19 @@ fun GradeSnapGlassApp() {
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicturePreview()
     ) { bmp -> if (bmp != null) gradeBitmap(bmp) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) cameraLauncher.launch(null)
+        else errorMsg = "Camera permission is required to snap worksheets."
+    }
+
+    fun launchCameraWithPermission() {
+        val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (granted) cameraLauncher.launch(null)
+        else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -267,7 +283,7 @@ fun GradeSnapGlassApp() {
                             Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Pick Photo", tint = Color.White)
                         }
                         FilledIconButton(
-                            onClick = { cameraLauncher.launch(null) },
+                            onClick = { launchCameraWithPermission() },
                             enabled = !busy,
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White),
                             modifier = Modifier.size(66.dp)
