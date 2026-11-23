@@ -233,7 +233,7 @@ export default function Onboarding({ user, onFinished }: OnboardingProps) {
 
           {step === "account" && (
             <>
-              <h2 className="ob-title">{authMode === "signup" ? "Create your teacher account" : "Welcome back"}</h2>
+              <h2 className="ob-title">{authMode === "signup" ? "Create your account" : "Welcome back"}</h2>
               
 
               <button className="ob-btn ob-btn-google" onClick={onGoogle} disabled={busy}>
