@@ -1,0 +1,582 @@
+[
+  {
+    "file": "sample-s01-amina.jpg",
+    "studentId": "s01",
+    "studentName": "Amina Hassan",
+    "expectedScore": 8,
+    "answers": [
+      {
+        "id": "1",
+        "written": "54",
+        "correct": false
+      },
+      {
+        "id": "2",
+        "written": "38",
+        "correct": false
+      },
+      {
+        "id": "3",
+        "written": "100",
+        "correct": true
+      },
+      {
+        "id": "4",
+        "written": "8",
+        "correct": true
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "8",
+        "written": "1/2",
+        "correct": true
+      },
+      {
+        "id": "9",
+        "written": "3.9",
+        "correct": true
+      },
+      {
+        "id": "10",
+        "written": "3.5",
+        "correct": true
+      }
+    ]
+  },
+  {
+    "file": "sample-s02-mateo.jpg",
+    "studentId": "s02",
+    "studentName": "Mateo Rivera",
+    "expectedScore": 6,
+    "answers": [
+      {
+        "id": "1",
+        "written": "54",
+        "correct": false
+      },
+      {
+        "id": "2",
+        "written": "42",
+        "correct": true
+      },
+      {
+        "id": "3",
+        "written": "90",
+        "correct": false
+      },
+      {
+        "id": "4",
+        "written": "8",
+        "correct": true
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "2/6",
+        "correct": false
+      },
+      {
+        "id": "8",
+        "written": "1/2",
+        "correct": true
+      },
+      {
+        "id": "9",
+        "written": "3.8",
+        "correct": false
+      },
+      {
+        "id": "10",
+        "written": "3.5",
+        "correct": true
+      }
+    ]
+  },
+  {
+    "file": "sample-s03-chlo\u00e9.jpg",
+    "studentId": "s03",
+    "studentName": "Chlo\u00e9 Dubois",
+    "expectedScore": 9,
+    "answers": [
+      {
+        "id": "1",
+        "written": "56",
+        "correct": true
+      },
+      {
+        "id": "2",
+        "written": "42",
+        "correct": true
+      },
+      {
+        "id": "3",
+        "written": "100",
+        "correct": true
+      },
+      {
+        "id": "4",
+        "written": "8",
+        "correct": true
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "8",
+        "written": "1/2",
+        "correct": true
+      },
+      {
+        "id": "9",
+        "written": "3.9",
+        "correct": true
+      },
+      {
+        "id": "10",
+        "written": "3.1",
+        "correct": false
+      }
+    ]
+  },
+  {
+    "file": "sample-s04-juma.jpg",
+    "studentId": "s04",
+    "studentName": "Juma Ochieng",
+    "expectedScore": 5,
+    "answers": [
+      {
+        "id": "1",
+        "written": "56",
+        "correct": true
+      },
+      {
+        "id": "2",
+        "written": "38",
+        "correct": false
+      },
+      {
+        "id": "3",
+        "written": "90",
+        "correct": false
+      },
+      {
+        "id": "4",
+        "written": "7",
+        "correct": false
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "8",
+        "written": "3/12",
+        "correct": false
+      },
+      {
+        "id": "9",
+        "written": "3.9",
+        "correct": true
+      },
+      {
+        "id": "10",
+        "written": "3.1",
+        "correct": false
+      }
+    ]
+  },
+  {
+    "file": "sample-s05-priya.jpg",
+    "studentId": "s05",
+    "studentName": "Priya Nair",
+    "expectedScore": 9,
+    "answers": [
+      {
+        "id": "1",
+        "written": "56",
+        "correct": true
+      },
+      {
+        "id": "2",
+        "written": "42",
+        "correct": true
+      },
+      {
+        "id": "3",
+        "written": "90",
+        "correct": false
+      },
+      {
+        "id": "4",
+        "written": "8",
+        "correct": true
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "8",
+        "written": "1/2",
+        "correct": true
+      },
+      {
+        "id": "9",
+        "written": "3.9",
+        "correct": true
+      },
+      {
+        "id": "10",
+        "written": "3.5",
+        "correct": true
+      }
+    ]
+  },
+  {
+    "file": "sample-s06-omar.jpg",
+    "studentId": "s06",
+    "studentName": "Omar Kamel",
+    "expectedScore": 7,
+    "answers": [
+      {
+        "id": "1",
+        "written": "56",
+        "correct": true
+      },
+      {
+        "id": "2",
+        "written": "42",
+        "correct": true
+      },
+      {
+        "id": "3",
+        "written": "100",
+        "correct": true
+      },
+      {
+        "id": "4",
+        "written": "8",
+        "correct": true
+      },
+      {
+        "id": "5",
+        "written": "14",
+        "correct": false
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "8",
+        "written": "3/12",
+        "correct": false
+      },
+      {
+        "id": "9",
+        "written": "3.9",
+        "correct": true
+      },
+      {
+        "id": "10",
+        "written": "3.1",
+        "correct": false
+      }
+    ]
+  },
+  {
+    "file": "sample-s07-sofia.jpg",
+    "studentId": "s07",
+    "studentName": "Sofia Morales",
+    "expectedScore": 10,
+    "answers": [
+      {
+        "id": "1",
+        "written": "56",
+        "correct": true
+      },
+      {
+        "id": "2",
+        "written": "42",
+        "correct": true
+      },
+      {
+        "id": "3",
+        "written": "100",
+        "correct": true
+      },
+      {
+        "id": "4",
+        "written": "8",
+        "correct": true
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "8",
+        "written": "1/2",
+        "correct": true
+      },
+      {
+        "id": "9",
+        "written": "3.9",
+        "correct": true
+      },
+      {
+        "id": "10",
+        "written": "3.5",
+        "correct": true
+      }
+    ]
+  },
+  {
+    "file": "sample-s08-liam.jpg",
+    "studentId": "s08",
+    "studentName": "Liam Carter",
+    "expectedScore": 7,
+    "answers": [
+      {
+        "id": "1",
+        "written": "56",
+        "correct": true
+      },
+      {
+        "id": "2",
+        "written": "42",
+        "correct": true
+      },
+      {
+        "id": "3",
+        "written": "90",
+        "correct": false
+      },
+      {
+        "id": "4",
+        "written": "8",
+        "correct": true
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "8",
+        "written": "1/2",
+        "correct": true
+      },
+      {
+        "id": "9",
+        "written": "3.8",
+        "correct": false
+      },
+      {
+        "id": "10",
+        "written": "3.1",
+        "correct": false
+      }
+    ]
+  },
+  {
+    "file": "sample-s09-nadia.jpg",
+    "studentId": "s09",
+    "studentName": "Nadia Bennani",
+    "expectedScore": 8,
+    "answers": [
+      {
+        "id": "1",
+        "written": "56",
+        "correct": true
+      },
+      {
+        "id": "2",
+        "written": "42",
+        "correct": true
+      },
+      {
+        "id": "3",
+        "written": "100",
+        "correct": true
+      },
+      {
+        "id": "4",
+        "written": "7",
+        "correct": false
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "7",
+        "written": "3/4",
+        "correct": true
+      },
+      {
+        "id": "8",
+        "written": "1/2",
+        "correct": true
+      },
+      {
+        "id": "9",
+        "written": "3.9",
+        "correct": true
+      },
+      {
+        "id": "10",
+        "written": "3.1",
+        "correct": false
+      }
+    ]
+  },
+  {
+    "file": "sample-s10-zainab.jpg",
+    "studentId": "s10",
+    "studentName": "Zainab Mwangi",
+    "expectedScore": 6,
+    "answers": [
+      {
+        "id": "1",
+        "written": "56",
+        "correct": true
+      },
+      {
+        "id": "2",
+        "written": "42",
+        "correct": true
+      },
+      {
+        "id": "3",
+        "written": "100",
+        "correct": true
+      },
+      {
+        "id": "4",
+        "written": "7",
+        "correct": false
+      },
+      {
+        "id": "5",
+        "written": "16",
+        "correct": true
+      },
+      {
+        "id": "6",
+        "written": "3/8",
+        "correct": false
+      },
+      {
+        "id": "7",
+        "written": "2/6",
+        "correct": false
+      },
+      {
+        "id": "8",
+        "written": "1/2",
+        "correct": true
+      },
+      {
+        "id": "9",
+        "written": "3.9",
+        "correct": true
+      },
+      {
+        "id": "10",
+        "written": "3.1",
+        "correct": false
+      }
+    ]
+  }
+]

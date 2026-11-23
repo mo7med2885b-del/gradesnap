@@ -183,9 +183,7 @@ export default function App() {
     }
   }
 
-  async function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function runGradingOnFile(file: File) {
     setGrading(true);
     setError(null);
     setGradeResult(null);
@@ -263,6 +261,25 @@ export default function App() {
     } finally {
       setGrading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await runGradingOnFile(file);
+  }
+
+  async function onTrySampleWorksheet(student: StudentRecord) {
+    try {
+      const fname = `sample-${student.id}-${student.firstName.toLowerCase()}.jpg`;
+      const resp = await fetch(`/samples/${fname}`);
+      if (!resp.ok) throw new Error(`Sample worksheet ${fname} not found`);
+      const blob = await resp.blob();
+      const file = new File([blob], fname, { type: "image/jpeg" });
+      await runGradingOnFile(file);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -665,6 +682,13 @@ export default function App() {
                     </select>
                     <button className="btn btn-secondary" onClick={() => setShowKeyEditor((v) => !v)}>
                       {showKeyEditor ? "Hide Answer Key" : `Edit Answer Key (${answerKey.length})`}
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => void onTrySampleWorksheet(selectedStudent)}
+                      disabled={grading || !isFirebaseConfigured}
+                    >
+                      <Sparkles size={14} /> Try {selectedStudent.firstName}&apos;s Sample Sheet
                     </button>
                   </>
                 )}

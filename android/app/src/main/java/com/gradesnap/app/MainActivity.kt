@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -37,38 +36,63 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.firestore
 import com.google.firebase.remoteconfig.remoteConfig
 import com.google.firebase.remoteconfig.remoteConfigSettings
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.io.File
 
-private val RoyalBlue = Color(0xFF1F5685)
-private val EmeraldTeal = Color(0xFF0D7A5F)
-private val GlassWhite = Color(0xEBFFFFFF)
-private val GlassBorder = Color(0xFFE4EAF2)
 private val InkDark = Color(0xFF111827)
 private val InkMuted = Color(0xFF5B6778)
-private val LocalGreenBg = Color(0xFFECFDF5)
-private val LocalGreenText = Color(0xFF0D7A5F)
+private val SteelBlue = Color(0xFF1F5685)
+private val SteelSoft = Color(0xFFEEF4FA)
+private val EmeraldTeal = Color(0xFF0D7A5F)
+private val EmeraldSoft = Color(0xFFECFDF5)
+private val SurfaceWhite = Color(0xFFFFFFFF)
+private val Hairline = Color(0xFFE4EAF2)
 private val WarnBg = Color(0xFFFFF8EB)
 private val WarnText = Color(0xFF8A4B08)
+
+private data class StudentSummary(
+    val id: String,
+    val name: String,
+    val parentLang: String,
+    val scorePct: Int
+)
+
+private val SAMPLE_ROSTER = listOf(
+    StudentSummary("s01", "Amina Hassan", "Arabic", 80),
+    StudentSummary("s02", "Mateo Rivera", "Spanish", 60),
+    StudentSummary("s03", "Chloé Dubois", "French", 90),
+    StudentSummary("s04", "Juma Ochieng", "Swahili", 50),
+    StudentSummary("s05", "Priya Nair", "Hindi", 85),
+    StudentSummary("s06", "Omar Kamel", "Arabic", 70),
+    StudentSummary("s07", "Sofia Morales", "Spanish", 95),
+    StudentSummary("s08", "Liam Carter", "English", 65),
+    StudentSummary("s09", "Nadia Bennani", "French", 75),
+    StudentSummary("s10", "Zainab Mwangi", "Swahili", 55)
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                GradeSnapGlassApp()
+                GradeSnapAppScreen()
             }
         }
     }
 }
 
-private enum class AppTab { HOME, SNAP, STUDENTS, STATUS }
+private enum class AppTab { HOME, SNAP, STUDENTS, ENGINE }
 
 @Composable
-fun GradeSnapGlassApp() {
+fun GradeSnapAppScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -79,11 +103,20 @@ fun GradeSnapGlassApp() {
     var nanoStatus by remember { mutableStateOf("Checking...") }
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var syncMsg by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<GradeResult?>(null) }
+    var overrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var onDeviceCount by remember { mutableIntStateOf(0) }
     var cloudCount by remember { mutableIntStateOf(0) }
+    var roster by remember { mutableStateOf(SAMPLE_ROSTER) }
+    var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(Unit) {
+        runCatching {
+            if (Firebase.auth.currentUser == null) {
+                Firebase.auth.signInAnonymously().await()
+            }
+        }
         runCatching {
             val rc = Firebase.remoteConfig
             rc.setConfigSettingsAsync(remoteConfigSettings { minimumFetchIntervalInSeconds = 10 }).await()
@@ -93,17 +126,29 @@ fun GradeSnapGlassApp() {
             if (fetched.isNotBlank()) cloudModel = fetched
         }
         nanoStatus = runCatching { grader.checkOnDeviceStatus() }
-            .getOrElse { "Error: ${it.message}" }
+            .getOrElse { "Unavailable" }
+    }
+
+    fun decodeUri(uri: Uri): Bitmap {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri))
+                .copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaStore.Images.Media.getBitmap(ctx.contentResolver, uri)
+        }
     }
 
     fun gradeBitmap(bmp: Bitmap) {
         scope.launch {
             busy = true
             errorMsg = null
+            syncMsg = null
+            overrides = emptyMap()
             runCatching { grader.gradeBitmap(bmp) }
-                .onSuccess {
-                    result = it
-                    if (it.engine == "on-device") onDeviceCount++ else cloudCount++
+                .onSuccess { res ->
+                    result = res
+                    if (res.engine == "on-device") onDeviceCount++ else cloudCount++
                     activeTab = AppTab.SNAP
                 }
                 .onFailure { errorMsg = it.message ?: it.toString() }
@@ -111,20 +156,36 @@ fun GradeSnapGlassApp() {
         }
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicturePreview()
-    ) { bmp -> if (bmp != null) gradeBitmap(bmp) }
+    // Full-resolution camera capture via FileProvider (never blurry thumbnails)
+    val fullResCameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { saved ->
+        val uri = pendingPhotoUri
+        if (saved && uri != null) {
+            runCatching { decodeUri(uri) }
+                .onSuccess { gradeBitmap(it) }
+                .onFailure { errorMsg = "Could not read photo: ${it.message}" }
+        }
+    }
+
+    fun startFullResCamera() {
+        val dir = File(ctx.cacheDir, "captures").apply { mkdirs() }
+        val file = File(dir, "sheet_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        pendingPhotoUri = uri
+        fullResCameraLauncher.launch(uri)
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) cameraLauncher.launch(null)
+        if (granted) startFullResCamera()
         else errorMsg = "Camera permission is required to snap worksheets."
     }
 
     fun launchCameraWithPermission() {
         val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        if (granted) cameraLauncher.launch(null)
+        if (granted) startFullResCamera()
         else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
@@ -132,19 +193,54 @@ fun GradeSnapGlassApp() {
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri))
-                    .copy(Bitmap.Config.ARGB_8888, false)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaStore.Images.Media.getBitmap(ctx.contentResolver, uri)
+            runCatching { decodeUri(uri) }
+                .onSuccess { gradeBitmap(it) }
+                .onFailure { errorMsg = "Could not open image: ${it.message}" }
+        }
+    }
+
+    fun saveSubmissionToFirestore(r: GradeResult) {
+        scope.launch {
+            val uid = Firebase.auth.currentUser?.uid ?: "guest"
+            val finalAnswers = r.payload.answers.map { a ->
+                val corr = overrides[a.id] ?: a.correct
+                mapOf(
+                    "id" to a.id,
+                    "studentAnswer" to a.studentAnswer,
+                    "correct" to corr,
+                    "confidence" to a.confidence
+                )
             }
-            gradeBitmap(bmp)
+            val finalScore = finalAnswers.count { it["correct"] == true }
+            val pct = (finalScore * 100) / maxOf(1, r.maxScore)
+            val matched = roster.firstOrNull {
+                r.payload.studentName.isNotBlank() &&
+                    it.name.contains(r.payload.studentName.split(" ").first(), ignoreCase = true)
+            } ?: roster.first()
+
+            roster = roster.map { if (it.id == matched.id) it.copy(scorePct = pct) else it }
+
+            runCatching {
+                Firebase.firestore.collection("teachers").document(uid)
+                    .collection("submissions").document("${matched.id}_${System.currentTimeMillis()}")
+                    .set(
+                        mapOf(
+                            "studentId" to matched.id,
+                            "studentName" to matched.name,
+                            "score" to finalScore,
+                            "maxScore" to r.maxScore,
+                            "engine" to r.engine,
+                            "answers" to finalAnswers,
+                            "gradedAt" to System.currentTimeMillis()
+                        )
+                    )
+            }
+            syncMsg = "Saved ${matched.name} ($finalScore/${r.maxScore}) to Firestore offline cache"
         }
     }
 
     val bgBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xFFE4ECFF), Color(0xFFF6F8FF), Color(0xFFEEF2FF))
+        colors = listOf(Color(0xFFFFFFFF), Color(0xFFF6F9FC), Color(0xFFEEF4FA))
     )
 
     Box(
@@ -161,7 +257,7 @@ fun GradeSnapGlassApp() {
                 .padding(bottom = 86.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top bar
+            // Editorial Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -169,240 +265,256 @@ fun GradeSnapGlassApp() {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(RoyalBlue),
+                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(InkDark),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.School, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Rounded.School, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                     Column {
-                        Text("GradeSnap", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                        Text("GradeSnap", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                         Text("Grade 5 Maths · Room 3", fontSize = 12.sp, color = InkMuted)
                     }
                 }
 
+                val isNanoReady = nanoStatus.startsWith("AVAILABLE")
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (nanoStatus.startsWith("AVAILABLE")) LocalGreenBg else GlassWhite,
-                    border = BorderStroke(1.dp, GlassBorder)
+                    color = if (isNanoReady) EmeraldSoft else SteelSoft,
+                    border = BorderStroke(1.dp, if (isNanoReady) Color(0xFFB8EBD5) else Color(0xFFD5E4F2))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            if (nanoStatus.startsWith("AVAILABLE")) Icons.Rounded.Memory else Icons.Rounded.Cloud,
+                            if (isNanoReady) Icons.Rounded.Memory else Icons.Rounded.Cloud,
                             contentDescription = null,
-                            tint = if (nanoStatus.startsWith("AVAILABLE")) LocalGreenText else RoyalBlue,
-                            modifier = Modifier.size(15.dp)
+                            tint = if (isNanoReady) EmeraldTeal else SteelBlue,
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            if (nanoStatus.startsWith("AVAILABLE")) "Nano Ready" else nanoStatus.take(14),
+                            if (isNanoReady) "Nano Ready" else "Cloud Hybrid",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (nanoStatus.startsWith("AVAILABLE")) LocalGreenText else RoyalBlue
+                            color = if (isNanoReady) EmeraldTeal else SteelBlue
                         )
                     }
                 }
             }
 
-            // Hero glass stat tiles
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassMetricCard(
-                    modifier = Modifier.weight(1f),
-                    title = "On-Device ($0)",
-                    value = "$onDeviceCount",
-                    subtitle = "Gemini Nano 4",
-                    icon = Icons.Rounded.Memory,
-                    accent = RoyalBlue,
-                    bg = Color(0xCCBACBFF)
-                )
-                GlassMetricCard(
-                    modifier = Modifier.weight(1f),
-                    title = "Cloud Fallback",
-                    value = "$cloudCount",
-                    subtitle = cloudModel,
-                    icon = Icons.Rounded.CloudDone,
-                    accent = Color(0xFF4F46E5),
-                    bg = GlassWhite
-                )
-            }
+            when (activeTab) {
+                AppTab.HOME -> {
+                    val classAvg = roster.map { it.scorePct }.average().toInt()
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MetricTile(Modifier.weight(1f), "On-Device ($0)", "$onDeviceCount", Icons.Rounded.Memory, EmeraldTeal, EmeraldSoft)
+                        MetricTile(Modifier.weight(1f), "Class Avg", "$classAvg%", Icons.Rounded.TrendingUp, SteelBlue, SteelSoft)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MetricTile(Modifier.weight(1f), "Students", "${roster.size}", Icons.Rounded.Groups, InkDark, Color(0xFFF2F5F9))
+                        MetricTile(Modifier.weight(1f), "Cloud Calls", "$cloudCount", Icons.Rounded.CloudDone, SteelBlue, SteelSoft)
+                    }
 
-            if (nanoStatus == "DOWNLOADABLE") {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            grader.downloadOnDeviceModel().collect { nanoStatus = it }
-                        }
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Download On-Device Gemini Nano 4", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // Primary Hero Capture Card (inspired by royal-blue assistant card)
-            Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = RoyalBlue,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        "Snap a Student Worksheet",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "Grades offline on your S25 Ultra via Gemini Nano 4. Photos stay private on this phone.",
-                        color = Color(0xFFDCE5FF),
-                        fontSize = 13.sp
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SurfaceWhite,
+                        border = BorderStroke(1.dp, Hairline),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilledIconButton(
-                            onClick = { galleryLauncher.launch("image/*") },
-                            enabled = !busy,
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0x33FFFFFF)),
-                            modifier = Modifier.size(50.dp)
-                        ) {
-                            Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Pick Photo", tint = Color.White)
-                        }
-                        FilledIconButton(
-                            onClick = { launchCameraWithPermission() },
-                            enabled = !busy,
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White),
-                            modifier = Modifier.size(66.dp)
-                        ) {
-                            if (busy) {
-                                CircularProgressIndicator(modifier = Modifier.size(26.dp), color = RoyalBlue, strokeWidth = 3.dp)
-                            } else {
-                                Icon(Icons.Rounded.CameraAlt, contentDescription = "Snap Worksheet", tint = RoyalBlue, modifier = Modifier.size(30.dp))
-                            }
-                        }
-                        FilledIconButton(
-                            onClick = {
-                                scope.launch {
-                                    nanoStatus = runCatching { grader.checkOnDeviceStatus() }.getOrElse { "Err" }
-                                }
-                            },
-                            enabled = !busy,
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0x33FFFFFF)),
-                            modifier = Modifier.size(50.dp)
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Check Nano", tint = Color.White)
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Class Skill Mastery", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkDark)
+                            SkillBarRow("M5.MUL · Multiplication", 84, EmeraldTeal)
+                            SkillBarRow("M5.DIV · Division", 77, SteelBlue)
+                            SkillBarRow("M5.FRC · Fractions", 55, WarnText)
+                            SkillBarRow("M5.DEC · Decimals", 65, InkDark)
                         }
                     }
-                }
-            }
 
-            errorMsg?.let {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFFEE2E2),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = Color(0xFFB91C1C))
-                        Text(it, color = Color(0xFFB91C1C), fontSize = 13.sp)
+                    Button(
+                        onClick = { activeTab = AppTab.SNAP },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = InkDark),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Start Grading Worksheets", fontWeight = FontWeight.Bold)
                     }
                 }
-            }
 
-            result?.let { r ->
-                val isLocal = r.engine == "on-device"
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = GlassWhite,
-                    border = BorderStroke(1.dp, GlassBorder),
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppTab.SNAP -> {
+                    // Compact Action Bar
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = InkDark,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.padding(16.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (isLocal) LocalGreenBg else Color(0xFFE0E7FF)
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Grade Worksheet", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text("Full-res camera or pick from GradeSnapSamples", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledIconButton(
+                                    onClick = { galleryLauncher.launch("image/*") },
+                                    enabled = !busy,
+                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF1F2937))
                                 ) {
-                                    Icon(
-                                        if (isLocal) Icons.Rounded.Memory else Icons.Rounded.Cloud,
-                                        contentDescription = null,
-                                        tint = if (isLocal) LocalGreenText else RoyalBlue,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        if (isLocal) "On-device · Nano · \$0 (${r.latencyMs}ms)" else "Cloud · $cloudModel (${r.latencyMs}ms)",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isLocal) LocalGreenText else RoyalBlue
-                                    )
+                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Pick Photo", tint = Color.White)
+                                }
+                                FilledIconButton(
+                                    onClick = { launchCameraWithPermission() },
+                                    enabled = !busy,
+                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = EmeraldTeal)
+                                ) {
+                                    if (busy) {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.5.dp)
+                                    } else {
+                                        Icon(Icons.Rounded.CameraAlt, contentDescription = "Snap", tint = Color.White)
+                                    }
                                 }
                             }
-                            Text(
-                                "${r.score}/${r.maxScore}",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = InkDark
-                            )
                         }
+                    }
 
-                        Text(
-                            r.payload.studentName.ifBlank { "Student name unreadable" },
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = InkDark
-                        )
+                    errorMsg?.let {
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFFFEF2F2), modifier = Modifier.fillMaxWidth()) {
+                            Text(it, color = Color(0xFF991B1B), fontSize = 12.5.sp, modifier = Modifier.padding(12.dp))
+                        }
+                    }
 
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(r.payload.answers) { a ->
-                                val lowConf = a.confidence != "high"
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (lowConf) WarnBg else Color(0xFFF8FAFC)
+                    syncMsg?.let {
+                        Surface(shape = RoundedCornerShape(12.dp), color = EmeraldSoft, border = BorderStroke(1.dp, Color(0xFFB8EBD5)), modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldTeal, modifier = Modifier.size(16.dp))
+                                Text(it, color = EmeraldTeal, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    if (result == null && !busy) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = SurfaceWhite,
+                            border = BorderStroke(1.dp, Hairline),
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(24.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = SteelBlue, modifier = Modifier.size(44.dp))
+                                Spacer(Modifier.height(10.dp))
+                                Text("Ready to Grade", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Tap the gallery icon to test the 10 sample worksheets in GradeSnapSamples, or tap the emerald camera button to snap paper.",
+                                    fontSize = 13.sp,
+                                    color = InkMuted
+                                )
+                            }
+                        }
+                    }
+
+                    result?.let { r ->
+                        val isLocal = r.engine == "on-device"
+                        val computedScore = r.payload.answers.count { a -> overrides[a.id] ?: a.correct }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = SurfaceWhite,
+                            border = BorderStroke(1.dp, Hairline),
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isLocal) EmeraldSoft else SteelSoft
                                     ) {
-                                        Text(
-                                            "Q${a.id} · ${a.studentAnswer.ifBlank { "Blank" }}",
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = InkDark
-                                        )
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (lowConf) {
-                                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = WarnText, modifier = Modifier.size(16.dp))
-                                            }
-                                            Text(a.confidence, fontSize = 12.sp, color = InkMuted)
+                                        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Icon(
-                                                if (a.correct) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel,
+                                                if (isLocal) Icons.Rounded.Memory else Icons.Rounded.Cloud,
                                                 contentDescription = null,
-                                                tint = if (a.correct) Color(0xFF059669) else Color(0xFFDC2626),
-                                                modifier = Modifier.size(18.dp)
+                                                tint = if (isLocal) EmeraldTeal else SteelBlue,
+                                                modifier = Modifier.size(13.dp)
                                             )
+                                            Text(
+                                                if (isLocal) "On-device · Nano · \$0 (${r.latencyMs}ms)" else "Cloud · $cloudModel (${r.latencyMs}ms)",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isLocal) EmeraldTeal else SteelBlue
+                                            )
+                                        }
+                                    }
+                                    Text("$computedScore/${r.maxScore}", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(r.payload.studentName.ifBlank { "Student name unreadable" }, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkDark)
+                                        Text("Tap any row to override score", fontSize = 11.5.sp, color = InkMuted)
+                                    }
+                                    Button(
+                                        onClick = { saveSubmissionToFirestore(r) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Save", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                    items(r.payload.answers) { a ->
+                                        val isCorrect = overrides[a.id] ?: a.correct
+                                        val lowConf = a.confidence != "high"
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (lowConf) WarnBg else Color(0xFFF8FAFC),
+                                            border = BorderStroke(1.dp, if (lowConf) Color(0xFFF5DCB0) else Hairline),
+                                            modifier = Modifier.fillMaxWidth().clickable {
+                                                overrides = overrides + (a.id to !isCorrect)
+                                            }
+                                        ) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    "Q${a.id} · ${a.studentAnswer.ifBlank { "Blank" }}",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = InkDark,
+                                                    fontSize = 14.sp
+                                                )
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    if (lowConf) {
+                                                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = WarnText, modifier = Modifier.size(16.dp))
+                                                    }
+                                                    Text(a.confidence, fontSize = 12.sp, color = InkMuted)
+                                                    Icon(
+                                                        if (isCorrect) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel,
+                                                        contentDescription = null,
+                                                        tint = if (isCorrect) EmeraldTeal else Color(0xFFDC2626),
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -410,67 +522,170 @@ fun GradeSnapGlassApp() {
                         }
                     }
                 }
+
+                AppTab.STUDENTS -> {
+                    Text("Class Roster (${roster.size} Students)", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                        items(roster) { s ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = SurfaceWhite,
+                                border = BorderStroke(1.dp, Hairline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Box(
+                                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(SteelSoft),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                s.name.split(" ").mapNotNull { it.firstOrNull() }.joinToString(""),
+                                                fontWeight = FontWeight.Bold,
+                                                color = SteelBlue,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                        Column {
+                                            Text(s.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = InkDark)
+                                            Text("Parent language: ${s.parentLang}", fontSize = 12.sp, color = InkMuted)
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (s.scorePct >= 75) EmeraldSoft else WarnBg
+                                    ) {
+                                        Text(
+                                            "${s.scorePct}%",
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            color = if (s.scorePct >= 75) EmeraldTeal else WarnText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AppTab.ENGINE -> {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SurfaceWhite,
+                        border = BorderStroke(1.dp, Hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Hybrid AI Diagnostics", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = InkDark)
+                            Text("On-Device Gemini Nano 4: $nanoStatus", fontSize = 13.5.sp, color = InkMuted)
+                            Text("Remote Config Cloud Model: $cloudModel", fontSize = 13.5.sp, color = InkMuted)
+                            Text("Inference Mode: PREFER_ON_DEVICE (auto cloud fallback)", fontSize = 13.5.sp, color = InkMuted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            nanoStatus = runCatching { grader.checkOnDeviceStatus() }.getOrElse { "Err: ${it.message}" }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = InkDark)
+                                ) { Text("Re-check Nano") }
+                                if (nanoStatus == "DOWNLOADABLE") {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                grader.downloadOnDeviceModel().collect { nanoStatus = it }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal)
+                                    ) { Text("Download Nano") }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Floating Frosted-Glass Bottom Navigation Pill
+        // Clean Floating Bottom Navigation Pill
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp)
-                .shadow(14.dp, RoundedCornerShape(999.dp))
+                .padding(bottom = 14.dp)
+                .shadow(10.dp, RoundedCornerShape(999.dp))
                 .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xE6DCE5FF))
-                .border(1.dp, Color.White, RoundedCornerShape(999.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .background(Color(0xF2FFFFFF))
+                .border(1.dp, Hairline, RoundedCornerShape(999.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                GlassNavButton(Icons.Rounded.Home, activeTab == AppTab.HOME) { activeTab = AppTab.HOME }
-                GlassNavButton(Icons.Rounded.CameraAlt, activeTab == AppTab.SNAP) { activeTab = AppTab.SNAP }
-                GlassNavButton(Icons.Rounded.Groups, activeTab == AppTab.STUDENTS) { activeTab = AppTab.STUDENTS }
-                GlassNavButton(Icons.Rounded.Memory, activeTab == AppTab.STATUS) { activeTab = AppTab.STATUS }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                NavIconBtn(Icons.Rounded.Home, activeTab == AppTab.HOME) { activeTab = AppTab.HOME }
+                NavIconBtn(Icons.Rounded.CameraAlt, activeTab == AppTab.SNAP) { activeTab = AppTab.SNAP }
+                NavIconBtn(Icons.Rounded.Groups, activeTab == AppTab.STUDENTS) { activeTab = AppTab.STUDENTS }
+                NavIconBtn(Icons.Rounded.Memory, activeTab == AppTab.ENGINE) { activeTab = AppTab.ENGINE }
             }
         }
     }
 }
 
 @Composable
-private fun GlassMetricCard(
+private fun MetricTile(
     modifier: Modifier,
     title: String,
     value: String,
-    subtitle: String,
     icon: ImageVector,
-    accent: Color,
-    bg: Color
+    tint: Color,
+    iconBg: Color
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(22.dp),
-        color = bg,
-        border = BorderStroke(1.dp, GlassBorder)
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceWhite,
+        border = BorderStroke(1.dp, Hairline)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
-                modifier = Modifier.size(34.dp).clip(CircleShape).background(accent),
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
             }
-            Text(value, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
-            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = InkDark)
-            Text(subtitle, fontSize = 11.sp, color = InkMuted, maxLines = 1)
+            Text(value, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+            Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkMuted)
         }
     }
 }
 
 @Composable
-private fun GlassNavButton(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun SkillBarRow(label: String, pct: Int, color: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = InkDark)
+            Text("$pct%", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = color)
+        }
+        Box(
+            modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xFFF1F5F9))
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth(pct / 100f).fillMaxHeight().clip(RoundedCornerShape(999.dp)).background(color)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NavIconBtn(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(46.dp)
+            .size(44.dp)
             .clip(CircleShape)
-            .background(if (selected) InkDark else Color(0x88FFFFFF))
+            .background(if (selected) InkDark else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -478,7 +693,7 @@ private fun GlassNavButton(icon: ImageVector, selected: Boolean, onClick: () -> 
             icon,
             contentDescription = null,
             tint = if (selected) Color.White else InkMuted,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(21.dp)
         )
     }
 }
