@@ -81,23 +81,6 @@ export interface ParentReportPayload {
   progressNote: string;
 }
 
-const gradeSchema = Schema.object({
-  properties: {
-    studentName: Schema.string({
-      description: "Student name written at top of worksheet, or empty string if unreadable",
-    }),
-    answers: Schema.array({
-      items: Schema.object({
-        properties: {
-          id: Schema.string(),
-          studentAnswer: Schema.string(),
-          confidence: Schema.enumString({ enum: ["high", "medium", "low"] }),
-        },
-      }),
-    }),
-  },
-});
-
 const parentReportSchema = Schema.object({
   properties: {
     summary: Schema.string(),
@@ -178,7 +161,6 @@ export async function downloadChromeNano(onProgress?: (pct: number) => void): Pr
   return "Chrome Nano (multimodal): available";
 }
 
-import gradeJsonSchema from "../../shared/schemas/grade-page.schema.json";
 
 function normalizeAnswer(s: string): string {
   return s.toLowerCase().replace(/\s+/g, "").replace(/,/g, ".");
@@ -285,15 +267,6 @@ const flexibleCloudSchema = Schema.object({
   optionalProperties: ["extraItems"],
 });
 
-function describeType(t: QuestionType): string {
-  switch (t) {
-    case "choice": return "multiple choice (copy the letter)";
-    case "rating": return "rating scale (copy the number or option chosen)";
-    case "open": return "open answer (copy the full written answer)";
-    default: return "short answer";
-  }
-}
-
 /** Grades what was read against the key. Exact/choice are checked in code; open answers use the cloud's judgement; ratings are recorded, not scored. */
 function scorePage(key: AnswerKeyQuestion[], read: PageRead) {
   const readById = new Map((read.answers || []).map((a) => [String(a.id).trim(), a]));
@@ -345,6 +318,60 @@ function weakReadReason(key: AnswerKeyQuestion[], read: PageRead | null): string
   return null;
 }
 
+const ON_DEVICE_TIMEOUT_MS = 25_000;
+const TRANSCRIBER_ROLE = "Role: exam transcriber. Copy what the child wrote; never solve, never correct.";
+
+/** Short prompt and compact reply (the same shape the Android app uses), so the small model answers fast. */
+function compactPrompt(key: AnswerKeyQuestion[], roster: string[]): string {
+  const ids = key.map((q) => q.id);
+  const shape = JSON.stringify({ name: "", a: Object.fromEntries(ids.map((i) => [i, ""])), u: [] });
+  const hints = key
+    .filter((q) => q.type === "choice" || q.type === "rating")
+    .map((q) => `question ${q.id}: answer with the ${q.type === "choice" ? "letter" : "number or option chosen"}`)
+    .join("; ");
+  return [
+    roster.length
+      ? `name: the student is one of: ${roster.join(", ")}. Reply with the closest one; if the page shows no name, "".`
+      : 'name: the student\'s name written on the page, or "".',
+    `a: for questions ${ids.join(", ")}, the child's final answer only (after "=" or in the answer box). Unreadable or blank: "".`,
+    hints,
+    "Children often scratch out a first try and rewrite beside or underneath. A number with lines through it is NOT the answer; the clean number next to it or below it is.",
+    "u: question numbers you could not read clearly, otherwise [].",
+    `Reply with one line of minified JSON, no code fence: ${shape}`,
+  ].filter(Boolean).join("\n");
+}
+
+function compactSchema(key: AnswerKeyQuestion[]): Record<string, unknown> {
+  const ids = key.map((q) => q.id);
+  return {
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      a: { type: "object", properties: Object.fromEntries(ids.map((i) => [i, { type: "string" }])), required: ids },
+      u: { type: "array", items: { type: "string" } },
+    },
+    required: ["name", "a", "u"],
+  };
+}
+
+function parseCompact(raw: string): PageRead | null {
+  try {
+    const o = JSON.parse(extractJsonObject(raw)) as { name?: string; a?: Record<string, unknown>; u?: unknown[] };
+    if (!o.a) return null;
+    const unsure = new Set((o.u ?? []).map((x) => String(x).replace(/^q/i, "")));
+    return {
+      studentName: o.name ?? "",
+      answers: Object.entries(o.a).map(([id, v]) => ({
+        id: id.replace(/^q/i, ""),
+        studentAnswer: String(v ?? ""),
+        confidence: unsure.has(id) ? "low" : "high",
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Hybrid grading with smart escalation:
  *  1. Simple pages (short answers / multiple choice / ratings, up to 15 items) -> Nano reads them with a strict JSON format.
@@ -356,7 +383,8 @@ export async function gradeWorksheetPhoto(
   file: File,
   mode: InferenceMode = InferenceMode.PREFER_ON_DEVICE,
   customKey?: AnswerKeyQuestion[],
-  cloudModel?: string
+  cloudModel?: string,
+  roster: string[] = []
 ): Promise<GradeResult> {
   const { ai } = getFirebaseServices();
   const activeCloudModel = cloudModel || getCachedRuntimeConfig().cloudModel;
@@ -373,46 +401,46 @@ export async function gradeWorksheetPhoto(
 
   // Step 1: strict on-device read for simple pages.
   if (!escalation && mode !== InferenceMode.ONLY_IN_CLOUD) {
-    const prompt = [
-      "You read a student's handwritten worksheet photo. Do NOT grade it.",
-      `Question ids on this page: ${key.map((q) => `${q.id} (${describeType(q.type ?? "exact")})`).join("; ")}.`,
-      "For each question id, copy the student's answer exactly as written (digits, fractions like 3/4, decimals like 3.9, letters for multiple choice).",
-      "Give only the student's final answer, never the question itself, and ignore crossed-out writing.",
-      "Copy the student's name from the top of the page.",
-      'If an answer is unreadable or blank, set studentAnswer="" and confidence="low".',
-      "If the page has other numbered questions that are not in the list above, also add them to answers using their number as id.",
-      "Return ONLY valid JSON matching the schema.",
-    ].join("\n");
     const model = getGenerativeModel(ai, {
       mode,
       inCloudParams: {
         model: activeCloudModel,
-        generationConfig: { temperature: 0, maxOutputTokens: 1024, responseMimeType: "application/json", responseSchema: gradeSchema },
+        generationConfig: { temperature: 0, maxOutputTokens: 1024, responseMimeType: "application/json" },
       },
       onDeviceParams: {
-        createOptions: { expectedInputs: [{ type: "image" }, { type: "text" }] },
-        promptOptions: { responseConstraint: gradeJsonSchema as Record<string, unknown> },
+        createOptions: {
+          expectedInputs: [{ type: "image" }, { type: "text" }],
+          initialPrompts: [{ role: "system", content: [{ type: "text", value: TRANSCRIBER_ROLE }] }],
+        },
+        promptOptions: { responseConstraint: compactSchema(key) },
       },
     });
-    const result = await model.generateContent([prompt, image]);
-    const rawJson = result.response.text();
-    let read: PageRead | null = null;
-    try { read = JSON.parse(extractJsonObject(rawJson)) as PageRead; } catch { read = null; }
-    const engine = detectInferenceSource(result);
-    const weak = weakReadReason(key, read);
-    if (!weak && read) {
-      const graded = scorePage(key, read);
-      return {
-        payload: { studentName: read.studentName || "", answers: graded.answers },
-        score: graded.score,
-        maxScore: graded.maxScore,
-        engine,
-        modelUsed: engine === "on-device" ? "Gemini Nano" : activeCloudModel,
-        latencyMs: Math.round(performance.now() - start),
-        rawJson,
-      };
+    // A stalled on-device session must not freeze the page: after 25 s the cloud takes over.
+    const result = await Promise.race([
+      model.generateContent([compactPrompt(key, roster), image]),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), ON_DEVICE_TIMEOUT_MS)),
+    ]);
+    if (!result) {
+      escalation = "on-device model too slow, read in cloud";
+    } else {
+      const rawJson = result.response.text();
+      const read = parseCompact(rawJson);
+      const engine = detectInferenceSource(result);
+      const weak = weakReadReason(key, read);
+      if (!weak && read) {
+        const graded = scorePage(key, read);
+        return {
+          payload: { studentName: read.studentName || "", answers: graded.answers },
+          score: graded.score,
+          maxScore: graded.maxScore,
+          engine,
+          modelUsed: engine === "on-device" ? "Gemini Nano" : activeCloudModel,
+          latencyMs: Math.round(performance.now() - start),
+          rawJson,
+        };
+      }
+      escalation = weak ?? "on-device read failed";
     }
-    escalation = weak ?? "on-device read failed";
   }
 
   // Step 2: flexible cloud read (open answers judged against the teacher's model answer).

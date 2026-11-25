@@ -1223,7 +1223,7 @@ private fun BatchProgressCard(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("$stage…", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = InkDark)
                     Text(
-                        "${elapsedMs / 1000}s · ~${etaSec}s left",
+                        "${elapsedMs / 1000}s",
                         fontSize = 12.5.sp, color = InkMuted
                     )
                 }

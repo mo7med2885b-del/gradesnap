@@ -92,6 +92,7 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
   const [dragging, setDragging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [runStart, setRunStart] = useState(Date.now()); // the timer covers the current run only
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const queueRef = useRef<string[]>([]);
@@ -124,8 +125,9 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
         patch(id, { status: "done", finishedAt: Date.now(), essay, studentId: matchStudent(essay.studentName, cfg.students) });
         onGraded("cloud");
       } else {
+        const roster = cfg.students.map((s) => `${s.firstName} ${s.lastName}`.trim());
         const quiz = await withRetry(() =>
-          gradeWorksheetPhoto(it.file, cfg.engine === "cloud" ? InferenceMode.ONLY_IN_CLOUD : InferenceMode.PREFER_ON_DEVICE, cfg.answerKey)
+          gradeWorksheetPhoto(it.file, cfg.engine === "cloud" ? InferenceMode.ONLY_IN_CLOUD : InferenceMode.PREFER_ON_DEVICE, cfg.answerKey, undefined, roster)
         );
         patch(id, { status: "done", finishedAt: Date.now(), quiz, studentId: matchStudent(quiz.payload.studentName, cfg.students) });
         onGraded(quiz.engine);
@@ -162,6 +164,7 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
     itemsRef.current = [...itemsRef.current, ...fresh];
     setItems((prev) => [...prev, ...fresh]);
     queueRef.current.push(...fresh.map((f) => f.id));
+    if (runningRef.current === 0) setRunStart(Date.now());
     setNow(Date.now());
     pump();
   }
@@ -180,6 +183,8 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
     itemsRef.current = itemsRef.current.map((i) => (i.id === id ? { ...i, status: "queued" as const } : i));
     patch(id, { status: "queued", error: undefined, quiz: undefined, essay: undefined });
     queueRef.current.push(id);
+    if (runningRef.current === 0) setRunStart(Date.now());
+    setNow(Date.now());
     pump();
   }
 
@@ -192,14 +197,8 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
   }
 
   const done = items.filter((i) => i.status === "done" || i.status === "failed").length;
-  const finished = items.filter((i) => i.finishedAt && i.startedAt);
-  const avgMs = finished.length ? finished.reduce((s, i) => s + (i.finishedAt! - i.startedAt!), 0) / finished.length : 0;
-  const remaining = items.filter((i) => i.status === "queued" || i.status === "reading").length;
-  const startedAll = Math.min(...items.map((i) => i.startedAt ?? Infinity));
-  const elapsed = isFinite(startedAll) ? now - startedAll : 0;
-  const readingNow = items.find((i) => i.status === "reading");
-  const est = avgMs || (engine === "cloud" || !nanoReady ? 8000 : 25000); // first page: a rough guess, refined as pages finish
-  const progress = items.length ? ((done + (readingNow?.startedAt ? Math.min(0.9, (now - readingNow.startedAt) / est) : 0)) / items.length) * 100 : 0;
+  const elapsed = Math.max(0, now - runStart);
+  const progress = items.length ? (done / items.length) * 100 : 0;
 
   const savable = items.filter((i) => i.status === "done" && !i.saved);
   const ready = savable.filter((i) => i.studentId);
@@ -280,7 +279,6 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
               <strong>{busy ? `Reading ${Math.min(done + 1, items.length)} of ${items.length}` : `${items.filter((i) => i.status === "done").length} of ${items.length} graded`}</strong>
               <span className="gw-time">
                 <Clock size={13} /> {fmt(elapsed)}
-                {busy && avgMs > 0 && <> · ~{fmt(Math.max(2000, avgMs * remaining - (readingNow?.startedAt ? now - readingNow.startedAt : 0)))} left</>}
               </span>
             </div>
             <div className="gw-bar-track"><div className="gw-bar-fill" style={{ width: `${busy ? Math.max(4, progress) : 100}%` }} /></div>
