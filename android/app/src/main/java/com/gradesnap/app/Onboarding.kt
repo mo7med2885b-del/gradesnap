@@ -173,7 +173,7 @@ fun OnboardingScreen(
                 when (step) {
                     Step.ACCOUNT -> {
                         Title(if (signUp) "Create your account" else "Welcome back", "")
-                        GhostPill("Continue with Google", Icons.Rounded.AccountCircle, enabled = !busy, painter = painterResource(R.drawable.ic_google)) {
+                        GhostPill("Continue with Google", Icons.Rounded.AccountCircle, enabled = !busy) {
                             run {
                                 val user = googleSignIn(ctx)
                                 if (name.isBlank()) name = user.displayName.orEmpty()
