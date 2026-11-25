@@ -683,11 +683,12 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 }
 
                 AppTab.SNAP -> {
-                    Text("Grade Papers", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                    val compact = essayMode && essays.isNotEmpty()
+                    if (!compact) Text("Grade Papers", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                     if (keySheet) AnswerKeySheet(answerKey, { answerKey = it }, { keySheet = false })
                     Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Column {
+                            if (!compact) Column {
                                 Text("Grade worksheets", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(
                                     "Snap one page or pick many",
@@ -704,7 +705,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     }
                                 }
                             }
-                            if (essayMode) OutlinedTextField(
+                            if (essayMode && !compact) OutlinedTextField(
                                 value = rubric, onValueChange = { rubric = it }, singleLine = true,
                                 placeholder = { Text("Topic or rubric (optional)", color = Color(0xFFA1A1AA)) },
                                 shape = PillShape, modifier = Modifier.fillMaxWidth(),
