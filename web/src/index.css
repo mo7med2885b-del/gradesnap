@@ -465,3 +465,25 @@ body {
 .hero-card .pill { background: var(--sky); color: var(--steel); }
 .hero-card .pill-local { background: var(--mint); color: #14532d; }
 .hero-card audio { border-radius: 999px; background: #fff; }
+
+/* live progress while the AI works */
+.ai-progress { background: #fff; color: #0f1115; border-radius: 24px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.ai-head { display: flex; align-items: center; gap: 12px; }
+.ai-head strong { flex: 1; font-size: 17px; color: #0f1115; }
+.ai-icon { width: 44px; height: 44px; border-radius: 16px; background: #e7e0f7; display: grid; place-items: center; animation: ai-pulse 1.3s ease-in-out infinite; }
+.ai-time { font-size: 12.5px; color: #6b7280; }
+.ai-bar { height: 8px; border-radius: 99px; background: #f5f7fb; overflow: hidden; }
+.ai-bar i { display: block; width: 35%; height: 100%; border-radius: 99px; background: #0f1115; animation: ai-slide 1.3s linear infinite; }
+.ai-wave { height: 44px; display: flex; align-items: center; gap: 4px; }
+.ai-wave i { flex: 1; height: 100%; border-radius: 4px; background: #0f1115; animation: ai-wave 1s ease-in-out infinite; }
+.ai-progress ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.ai-progress li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: #9ca3af; }
+.ai-progress li span { width: 20px; height: 20px; border-radius: 50%; background: #f5f7fb; display: grid; place-items: center; color: #0f1115; }
+.ai-progress li.done { color: #0f1115; }
+.ai-progress li.done span { background: #0d7a5f; color: #fff; }
+.ai-progress li.now { color: #0f1115; font-weight: 700; }
+.ai-progress li.now span { background: #f8f0d4; }
+@keyframes ai-pulse { 50% { transform: scale(1.08); } }
+@keyframes ai-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@keyframes ai-wave { 0%, 100% { transform: scaleY(0.2); } 50% { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .ai-icon, .ai-bar i, .ai-wave i { animation: none; } }

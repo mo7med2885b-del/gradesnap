@@ -87,9 +87,9 @@ private fun grounded(source: String, out: String): Boolean {
     return '[' !in out && Regex("\\d+").findAll(source).all { it.value in latin }
 }
 
-private suspend fun word(facts: String, prompt: String, language: String, cloudModel: String): Written {
+private suspend fun word(facts: String, prompt: String, language: String, cloudModel: String, mustKeep: List<String> = emptyList()): Written {
     if (language in NANO_LANGUAGES) {
-        nano(prompt)?.takeIf { grounded(facts, it) }?.let { return Written(it, true) }
+        nano(prompt)?.takeIf { out -> grounded(facts, out) && mustKeep.all { out.contains(it, ignoreCase = true) } }?.let { return Written(it, true) }
     }
     return Written(cloud(cloudModel, prompt), false)
 }
@@ -144,7 +144,8 @@ fun classStats(roster: List<StudentSummary>): ClassStats {
 
 suspend fun writeClassPlan(stats: ClassStats, cloudModel: String): Written {
     val prompt = "Rewrite this lesson plan note for a teacher in two short, friendly sentences. Keep every name, number and topic. Add nothing.\n${stats.planFacts}\nReply with the note only."
-    return word(stats.planFacts, prompt, "English", cloudModel)
+    val keep = stats.reteach.take(1) + stats.help + if (stats.reteach.isNotEmpty()) listOf("ten minutes") else emptyList()
+    return word(stats.planFacts, prompt, "English", cloudModel, keep)
 }
 
 @Composable

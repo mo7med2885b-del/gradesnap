@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { AiProgress, EngineBadge } from "./components/AiProgress";
+import { classStats, reportFacts, writePlan, writeReport, type Written } from "./lib/smart";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,6 +10,7 @@ import {
   CheckCircle2,
   Cloud,
   Copy,
+  RefreshCw,
   Cpu,
   Download,
   FileCheck2,
@@ -25,12 +28,9 @@ import { ensureGuestAuth, isFirebaseConfigured, loadRuntimeConfig, type RuntimeC
 import {
   checkChromeNanoStatus,
   downloadChromeNano,
-  generateClassSummary,
-  generateParentReportAndTranslate,
   synthesizeVoiceNote,
   withRetry,
   type AnswerKeyQuestion,
-  type ClassSummaryPayload,
 } from "./hybridAi";
 import GradeWorkspace, { type SaveEntry } from "./GradeWorkspace";
 import Avatar from "./components/Avatar";
@@ -124,14 +124,15 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   const [cloudCount, setCloudCount] = useState(0);
 
   const [lang, setLang] = useState(selectedStudent?.parentLanguage ?? "English");
-  const [report, setReport] = useState<{ text: string; meta: string } | null>(null);
+  const [report, setReport] = useState<Written | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [reportBusy, setReportBusy] = useState(false);
   const [voice, setVoice] = useState<{ url: string; meta: string } | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const [summary, setSummary] = useState<{ data: ClassSummaryPayload; meta: string } | null>(null);
+  const [summary, setSummary] = useState<Written | null>(null);
   const [summaryBusy, setSummaryBusy] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
@@ -199,9 +200,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   function selectStudent(s: StudentRecord) {
     setSelectedStudentId(s.id);
     setLang(s.parentLanguage);
-    setReport(null);
-    setVoice(null);
-    setShareUrl(null);
+    setAttempt(0);
   }
 
   async function onGetNano() {
@@ -286,28 +285,6 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
     if (first) setSelectedStudentId(first.studentId);
   }
 
-  async function onRunReport() {
-    if (!selectedStudent) return;
-    setReportBusy(true);
-    setError(null);
-    setVoice(null);
-    setShareUrl(null);
-    try {
-      await ensureGuestAuth();
-      const pct = latestPct(selectedStudent) ?? 0;
-      const score = selectedStudent.last?.score ?? Math.round(pct / 10);
-      const max = selectedStudent.last?.max ?? 10;
-      const wanted = new Set(selectedStudent.recentMistakes.map((m) => m.skillCode));
-      const relevant = Object.fromEntries(Object.entries(skills).filter(([k]) => wanted.has(k) || wanted.size === 0));
-      const res = await withRetry(() => generateParentReportAndTranslate(selectedStudent.firstName, lang, score, max, selectedStudent.recentMistakes, relevant));
-      setReport({ text: res.translatedText, meta: `${res.modelUsed} · ${(res.latencyMs / 1000).toFixed(1)}s` });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setReportBusy(false);
-    }
-  }
-
   async function onVoiceAndShare() {
     if (!report || !selectedStudent) return;
     setVoiceBusy(true);
@@ -338,24 +315,61 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
     }
   }
 
-  async function onRunSummary() {
-    setSummaryBusy(true);
-    setError(null);
-    try {
-      await ensureGuestAuth();
-      const payload = students
-        .filter((s) => s.quizHistory.length > 0)
-        .map((s) => ({ name: `${s.firstName} ${s.lastName}`.trim(), latestPct: latestPct(s) ?? 0, mistakes: s.recentMistakes }));
-      const res = await withRetry(() => generateClassSummary(payload, skills));
-      setSummary({ data: res.summary, meta: `${res.modelUsed} · ${(res.latencyMs / 1000).toFixed(1)}s` });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSummaryBusy(false);
-    }
-  }
-
   const graded = students.filter((s) => s.quizHistory.length > 0);
+  const factsOf = (st: StudentRecord) => ({
+    firstName: st.firstName, lastName: st.lastName, latestPct: latestPct(st) ?? 0,
+    skillScores: st.skillScores as Record<string, number>, recentMistakes: st.recentMistakes,
+  });
+
+  // Choosing a student or language is enough: the report writes itself, and is reused if nothing changed.
+  const reportCache = useRef(new Map<string, Written>());
+  const reportKey = selectedStudent && selectedStudent.quizHistory.length > 0
+    ? `${selectedStudent.id}|${lang}|${reportFacts(factsOf(selectedStudent))}`
+    : "";
+  useEffect(() => {
+    setReport(null);
+    setVoice(null);
+    setShareUrl(null);
+    setReportBusy(false);
+    if (tab !== "reports" || !reportKey || !selectedStudent) return;
+    const cached = attempt === 0 ? reportCache.current.get(reportKey) : undefined;
+    if (cached) { setReport(cached); return; }
+    let stale = false;
+    setReportBusy(true);
+    setError(null);
+    // a short pause so flicking through the dropdown does not start a request for every item
+    const timer = setTimeout(async () => {
+      try {
+        await ensureGuestAuth();
+        const written = await writeReport(factsOf(selectedStudent), lang);
+        reportCache.current.set(reportKey, written);
+        if (!stale) setReport(written);
+      } catch (e) {
+        if (!stale) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!stale) setReportBusy(false);
+      }
+    }, 300);
+    return () => { stale = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, reportKey, attempt]);
+
+  const stats = classStats(graded.map(factsOf));
+  const planKey = graded.length ? stats.planFacts : "";
+  useEffect(() => {
+    if (tab !== "summary" || !planKey) return;
+    let stale = false;
+    setSummary(null);
+    setSummaryBusy(true);
+    void ensureGuestAuth()
+      .then(() => writePlan(stats))
+      .then((w) => { if (!stale) setSummary(w); })
+      .catch(() => undefined) // the counted plan is still correct without any model
+      .finally(() => { if (!stale) setSummaryBusy(false); });
+    return () => { stale = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, planKey]);
+
   const classAvg = graded.length ? Math.round(graded.reduce((a, s) => a + (latestPct(s) ?? 0), 0) / graded.length) : null;
   const needHelp = graded.filter((s) => (latestPct(s) ?? 100) < 70).sort((a, b) => (latestPct(a) ?? 0) - (latestPct(b) ?? 0));
   const trend = useMemo(() => classTrend(students, subs), [students, subs]);
@@ -569,13 +583,13 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                   <select className="select" value={selectedStudent.id} onChange={(e) => { const f = students.find((s) => s.id === e.target.value); if (f) selectStudent(f); }} aria-label="Student">
                     {students.map((s) => <option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>)}
                   </select>
-                  <select className="select" value={lang} onChange={(e) => setLang(e.target.value)} aria-label="Language">
+                  <select className="select" value={lang} onChange={(e) => { setAttempt(0); setLang(e.target.value); }} aria-label="Language">
                     {Array.from(new Set([...LANGUAGES, lang])).map((l) => <option key={l}>{l}</option>)}
                   </select>
                 </div>
                 <div className="controls">
-                  <button className="btn btn-primary" onClick={onRunReport} disabled={reportBusy || selectedStudent.quizHistory.length === 0}>
-                    {reportBusy ? <Loader2 size={15} className="spin" /> : <Languages size={15} />} Write report
+                  <button className="btn btn-secondary" onClick={() => setAttempt((n) => n + 1)} disabled={reportBusy || selectedStudent.quizHistory.length === 0} aria-label="Write again" title="Write again">
+                    <RefreshCw size={15} />
                   </button>
                   <button className="btn btn-emerald" onClick={onVoiceAndShare} disabled={voiceBusy || !report}>
                     {voiceBusy ? <Loader2 size={15} className="spin" /> : <Volume2 size={15} />} Voice + link
@@ -583,14 +597,14 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                 </div>
                 {selectedStudent.quizHistory.length === 0 && <p className="card-desc">Grade a paper for {selectedStudent.firstName} first.</p>}
 
-                {reportBusy && <div className="report-box skeleton">Writing in {lang}…</div>}
+                {reportBusy && <AiProgress icon={<Languages size={18} />} title={`Writing in ${lang}`} steps={[`Reading ${selectedStudent.firstName}'s grades`, "Writing the note", "Checking every number"]} />}
+                {voiceBusy && <AiProgress voice icon={<Volume2 size={18} />} title="Making the voice note" steps={["Recording the voice", "Saving for the parent", "Creating the link"]} />}
                 {report && !reportBusy && (
                   <>
-                    <div className="report-box" dir="auto">{report.text}</div>
-                    <span className="pill pill-cloud" style={{ alignSelf: "flex-start" }}><Cloud size={13} /> {report.meta}</span>
+                    <EngineBadge onDevice={report.onDevice} />
+                    <div className="report-box" dir="auto" style={{ whiteSpace: "pre-line" }}>{report.text}</div>
                   </>
                 )}
-                {voiceBusy && <div className="report-box skeleton">Recording the voice note…</div>}
                 {voice && <audio controls src={voice.url} style={{ width: "100%" }} />}
                 {shareUrl && (
                   <div className="answer-row share-row">
@@ -609,21 +623,26 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
             <section className="card">
               <div className="card-header">
                 <div className="card-title-row"><BookOpen size={18} /><h2 className="card-title">What to reteach</h2></div>
-                <button className="btn btn-primary" onClick={onRunSummary} disabled={summaryBusy || graded.length === 0}>
-                  {summaryBusy ? <Loader2 size={15} className="spin" /> : <BarChart3 size={15} />} Analyze class
-                </button>
               </div>
               {graded.length === 0 && <p className="card-desc">Grade some papers first.</p>}
-              {summaryBusy && <div className="report-box skeleton">Reading {graded.length} students…</div>}
-              {summary && !summaryBusy && (
+              {graded.length > 0 && (summaryBusy ? (
+                <AiProgress icon={<BarChart3 size={18} />} title="Planning tomorrow" steps={["Counting mistakes", "Writing the plan"]} />
+              ) : (
+                <div className="stat-card ink">
+                  {summary && <EngineBadge onDevice={summary.onDevice} />}
+                  <strong style={{ fontSize: 16, lineHeight: 1.5 }}>{summary?.text ?? stats.planFacts}</strong>
+                </div>
+              ))}
+              {graded.length > 0 && (
                 <div className="grid-2">
                   <div className="card" style={{ padding: 18 }}>
                     <h3 className="card-title" style={{ fontSize: 15 }}>Common mistakes</h3>
                     <div className="answers-list">
-                      {summary.data.commonMistakes.map((m, i) => (
-                        <div key={i} className="answer-row low-conf">
-                          <span><strong>{m.questionId}</strong> · {m.pattern}</span>
-                          <span className="pill pill-warn">{m.count}</span>
+                      {stats.common.length === 0 && <p className="card-desc">No mistakes.</p>}
+                      {stats.common.map((m) => (
+                        <div key={`${m.id}-${m.skill}`} className="answer-row low-conf">
+                          <span><strong>Question {m.id}</strong> · {m.skill}</span>
+                          <span className="pill pill-warn">{m.count === 1 ? "1 student" : `${m.count} students`}</span>
                         </div>
                       ))}
                     </div>
@@ -631,16 +650,18 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                   <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                     <div className="stat-card emerald">
                       <strong>Reteach next</strong>
-                      {summary.data.reteachSkills.map((sk, i) => <div key={i} className="gw-line"><CheckCircle2 size={14} /> {sk}</div>)}
+                      {stats.reteach.map((sk) => <div key={sk} className="gw-line"><CheckCircle2 size={14} /> {sk[0].toUpperCase() + sk.slice(1)}</div>)}
                     </div>
                     <div className="stat-card ink">
                       <strong>Needs support</strong>
-                      <div className="controls">{summary.data.studentsNeedingHelp.map((n, i) => <span key={i} className="pill pill-warn">{n}</span>)}</div>
+                      <div className="controls">
+                        {stats.help.length === 0 && <span className="card-desc">Everyone is at 70% or above.</span>}
+                        {stats.help.map((n) => <span key={n} className="pill pill-warn">{n}</span>)}
+                      </div>
                     </div>
                   </div>
                 </div>
               )}
-              {summary && <span className="pill pill-cloud" style={{ alignSelf: "flex-start" }}><Cloud size={13} /> {summary.meta}</span>}
             </section>
           )}
         </main>
