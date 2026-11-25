@@ -493,7 +493,13 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     val sheetItem = batch.firstOrNull { it.index == sheetIndex }
     val sheetResult = sheetItem?.result
     if (sheetItem != null && sheetResult != null) {
-        ModalBottomSheet(onDismissRequest = { sheetIndex = null }, containerColor = Color.White) {
+        val photo by androidx.compose.runtime.produceState<Bitmap?>(null, sheetItem.index, batchUris) {
+            value = withContext(Dispatchers.IO) { batchUris.getOrNull(sheetItem.index)?.let { runCatching { decodeUri(it) }.getOrNull() } }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { sheetIndex = null }, containerColor = Color.White,
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
             Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -501,6 +507,13 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         Text(if (sheetResult.engine == "on-device") "Graded on this phone" else "Graded in the cloud", fontSize = 12.5.sp, color = InkMuted)
                     }
                     Text("${sheetResult.score}/${sheetResult.maxScore}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                }
+                photo?.let { bmp ->
+                    androidx.compose.foundation.Image(
+                        bitmap = bmp.asImageBitmap(), contentDescription = "Original page",
+                        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, Hairline, RoundedCornerShape(16.dp))
+                    )
                 }
                 sheetResult.payload.answers.forEach { a ->
                     val exp = answerKey.ifEmpty { grader.defaultKey }.firstOrNull { it.id == a.id }?.answer
@@ -683,6 +696,10 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 }
 
                 AppTab.SNAP -> {
+                    Column(
+                        Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                     val compact = essayMode && essays.isNotEmpty()
                     if (!compact) Text("Grade Papers", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                     if (keySheet) AnswerKeySheet(answerKey, { answerKey = it }, { keySheet = false })
@@ -732,7 +749,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     onClick = { launchCameraWithPermission() },
                                     enabled = !busy,
                                     shape = PillShape,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Cream, contentColor = Frame),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Cream, contentColor = Frame, disabledContainerColor = Color(0xFF3A3A3C), disabledContentColor = Color(0xFF8E8E93)),
                                     modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
                                     Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -743,7 +760,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     onClick = { galleryLauncher.launch("image/*") },
                                     enabled = !busy,
                                     shape = PillShape,
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSoft, contentColor = Frame),
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSoft, contentColor = Frame, disabledContainerColor = Color(0xFF3A3A3C), disabledContentColor = Color(0xFF8E8E93)),
                                     modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
                                     Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -815,7 +832,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     }
 
                     if (essayMode && essays.isNotEmpty()) {
-                        Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             essays.forEachIndexed { i, (r, e) ->
                                 val picked = essayPick[i]?.let { id -> roster.firstOrNull { it.id == id } }
                                     ?: r?.studentName?.takeIf { it.isNotBlank() }?.let { matchByName(it) }
@@ -825,13 +842,12 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     onSave = { if (r != null && picked != null) saveEssay(i, r, picked) }
                                 )
                             }
-                            Spacer(Modifier.height(96.dp))
                         }
                     } else if (result == null && !busy && batch.isEmpty()) {
                         Surface(
                             shape = CardShape,
                             color = SurfaceWhite,
-                            modifier = Modifier.fillMaxWidth().weight(1f)
+                            modifier = Modifier.fillMaxWidth().height(220.dp)
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -857,7 +873,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         Surface(
                             shape = CardShape,
                             color = SurfaceWhite,
-                            modifier = Modifier.weight(1f).fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -948,8 +964,8 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     }
                                 }
 
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                                    items(r.payload.answers) { a ->
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    r.payload.answers.forEach { a ->
                                         val isCorrect = overrides[a.id] ?: a.correct
                                         val lowConf = a.confidence != "high"
                                         Surface(
@@ -989,6 +1005,8 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                 }
                             }
                         }
+                    }
+                    Spacer(Modifier.height(24.dp))
                     }
                 }
 

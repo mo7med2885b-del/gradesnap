@@ -361,6 +361,7 @@ function Detail({ item, name }: { item: Item; name?: string }) {
           <strong>{name ?? e.studentName ?? "Essay"} · {e.score}/{e.maxScore}</strong>
           <span className="pill pill-cloud"><Cloud size={13} /> {e.latencyMs} ms</span>
         </div>
+        <img className="gw-original" src={item.url} alt="Original page" style={{ width: "100%", maxHeight: 520, objectFit: "contain", borderRadius: 16 }} />
         <div className="report-box">{e.summary}</div>
         <div className="grid-2">
           <div className="stat-card emerald">
@@ -385,6 +386,7 @@ function Detail({ item, name }: { item: Item; name?: string }) {
           {q.engine === "on-device" ? "On-device · $0" : "Cloud"} · {q.latencyMs} ms
         </span>
       </div>
+      <img className="gw-original" src={item.url} alt="Original page" style={{ width: "100%", maxHeight: 520, objectFit: "contain", borderRadius: 16 }} />
       <div className="answers-list">
         {q.payload.answers.map((a) => {
           const low = a.confidence !== "high";
