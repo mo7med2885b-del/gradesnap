@@ -160,6 +160,7 @@ class HybridGrader(
             and what kind each one is (number, fraction, decimal, word, multiple-choice letter, rating, sentence...).
             The teacher's answer key covers questions: ${key.joinToString(", ") { "${it.id} (${describeType(it.type)})" }}. The page may have more or fewer.
             For EVERY question you can see, copy the student's answer exactly as written. Do not correct it and do not grade it.
+            Give only the student's final answer, never the question itself, and ignore crossed-out writing.
             If an answer is blank or you can't read it, use "" with confidence "low".
             ${if (key.any { it.type == "open" }) "For open-answer questions also add \"judgement\": \"correct\", \"partial\" or \"incorrect\" and a one-sentence \"feedback\", comparing the student's answer with the model answer: " + key.filter { it.type == "open" }.joinToString("; ") { "Q${it.id}: ${it.answer}" } else ""}
             Reply with JSON only, in this shape:
@@ -202,7 +203,8 @@ class HybridGrader(
             studentName = read.studentName,
             answers = key.map { k ->
                 val a = readById[k.id]
-                val written = a?.studentAnswer?.trim().orEmpty()
+                val raw = a?.studentAnswer?.trim().orEmpty()
+                val written = if (k.type == "exact" || k.type == "choice") finalAnswer(raw) else raw
                 val conf = if (written.isEmpty()) "low" else (a?.confidence ?: "medium")
                 when (k.type) {
                     "rating" -> GradedAnswer(k.id, written, false, conf, type = "rating", graded = false)
@@ -297,6 +299,10 @@ class HybridGrader(
         val end = text.lastIndexOf('}')
         return if (start >= 0 && end > start) text.substring(start, end + 1) else text
     }
+
+    /** Models sometimes copy the whole line ("7×8=54") or a crossed-out try above the answer. Keep the final answer only. */
+    private fun finalAnswer(s: String): String =
+        s.lines().lastOrNull { it.isNotBlank() }.orEmpty().substringAfterLast('=').trim()
 
     private fun normalizeChoice(s: String) = s.replace(Regex("[\\s().:]"), "").uppercase()
 

@@ -231,6 +231,12 @@ function extractJsonObject(text: string): string {
   return start >= 0 && end > start ? text.slice(start, end + 1) : text;
 }
 
+/** Models sometimes copy the whole line ("7×8=54") or a crossed-out try above the answer. Keep the final answer only. */
+export function finalAnswer(s: string): string {
+  const line = s.split(/\r?\n/).filter((l) => l.trim()).pop() ?? "";
+  return line.slice(line.lastIndexOf("=") + 1).trim();
+}
+
 function normalizeChoice(s: string): string {
   // "(b)", "B.", "b)" -> "B"
   return s.replace(/[\s().:]/g, "").toUpperCase();
@@ -294,7 +300,8 @@ function scorePage(key: AnswerKeyQuestion[], read: PageRead) {
   const answers: GradedAnswer[] = key.map((q) => {
     const type = q.type ?? "exact";
     const a = readById.get(q.id);
-    const studentAnswer = (a?.studentAnswer ?? "").trim();
+    const raw = (a?.studentAnswer ?? "").trim();
+    const studentAnswer = type === "exact" || type === "choice" ? finalAnswer(raw) : raw;
     const confidence: GradedAnswer["confidence"] = studentAnswer ? a?.confidence ?? "medium" : "low";
     if (type === "rating") {
       return { id: q.id, studentAnswer, correct: false, confidence, type, graded: false, awardedPoints: 0 };
@@ -370,6 +377,7 @@ export async function gradeWorksheetPhoto(
       "You read a student's handwritten worksheet photo. Do NOT grade it.",
       `Question ids on this page: ${key.map((q) => `${q.id} (${describeType(q.type ?? "exact")})`).join("; ")}.`,
       "For each question id, copy the student's answer exactly as written (digits, fractions like 3/4, decimals like 3.9, letters for multiple choice).",
+      "Give only the student's final answer, never the question itself, and ignore crossed-out writing.",
       "Copy the student's name from the top of the page.",
       'If an answer is unreadable or blank, set studentAnswer="" and confidence="low".',
       "If the page has other numbered questions that are not in the list above, also add them to answers using their number as id.",
