@@ -57,7 +57,8 @@ class BenchActivity : Activity() {
                         topK = variant.optInt("topK", 1)
                     )
                 )
-                for (img in images) {
+                val textOnly = variant.optBoolean("text")
+                for (img in if (textOnly) images.take(1) else images) {
                     view.text = "Testing ${variant.getString("name")}\n${img.name}\n${++done} / ${variants.length() * images.size}\n\nPlease leave the phone on this screen."
                     val bmp = withContext(Dispatchers.IO) { resize(BitmapFactory.decodeFile(img.path), variant.optInt("maxDim", 1024)) }
                     val line = JSONObject().put("variant", variant.getString("name")).put("image", img.name)
@@ -83,7 +84,7 @@ class BenchActivity : Activity() {
                         val start = System.currentTimeMillis()
                         try {
                             val res = withTimeout(90_000) {
-                                model.generateContent(content { image(bmp); text(variant.getString("prompt")) })
+                                model.generateContent(content { if (!textOnly) image(bmp); text(variant.getString("prompt")) })
                             }
                             line.put("ms", System.currentTimeMillis() - start).put("text", res.text.orEmpty())
                             break

@@ -111,34 +111,6 @@ private fun voiceModel(name: String) = Firebase.ai(backend = GenerativeBackend.g
     onDeviceConfig = OnDeviceConfig(mode = InferenceMode.ONLY_IN_CLOUD)
 )
 
-/** One request: the report is written directly in the parent's language. */
-private suspend fun writeReport(model: String, s: StudentSummary, lang: String): String {
-    val p = perfOf(s)
-    val skills = s.mistakes.map { it.skill }.toSet().associateWith { SKILL_DESC[it] ?: it }
-    val prompt = listOf(
-        "You write a warm, clear, parent-friendly progress report for one student.",
-        "Use ONLY the provided student data and curriculum skills. Keep under 120 words.",
-        "Write EVERY text field in natural, warm, everyday $lang. Keep numbers, fractions and skill codes (like M5.FRC) exactly as given.",
-        "Student: ${s.first}, latest worksheet score: ${p.latest ?: 0}%",
-        if (skills.isNotEmpty()) "Skills (code: description): ${JSONObject(skills)}" else "",
-        "Mistakes on the latest worksheet (question, skill, expected, student wrote): " +
-            JSONArray(s.mistakes.map { JSONObject(mapOf("id" to it.id, "skillCode" to it.skill, "expected" to it.expected, "got" to it.got)) }),
-        if (s.mistakes.isEmpty()) "There were no mistakes: celebrate and suggest one stretch activity." else "",
-        "Never invent scores, skills, or mistakes that are not listed above.",
-        "Reply with JSON only: {\"summary\": \"...\", \"strengths\": [\"...\"], \"toPractice\": [{\"skill\": \"...\", \"tip\": \"...\"}], \"progressNote\": \"...\"}"
-    ).filter { it.isNotBlank() }.joinToString("\n")
-    val res = withCloudRetry { textModel(model).generateContent(prompt) }
-    val o = JSONObject(res.text.orEmpty().let { it.substring(it.indexOf('{'), it.lastIndexOf('}') + 1) })
-    val strengths = o.optJSONArray("strengths")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
-    val practice = o.optJSONArray("toPractice")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
-    return listOf(
-        o.optString("summary"),
-        if (strengths.isNotEmpty()) strengths.joinToString("; ") + "." else "",
-        practice.joinToString(" ") { "${it.optString("skill")}: ${it.optString("tip")}" },
-        o.optString("progressNote")
-    ).filter { it.isNotBlank() }.joinToString(" ")
-}
-
 private fun pcmToWav(pcm: ByteArray, rate: Int = 24000): ByteArray {
     val b = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
     b.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVE".toByteArray()).put("fmt ".toByteArray())
@@ -192,6 +164,8 @@ private fun Pick(label: String, value: String, options: List<String>, modifier: 
     }
 }
 
+private val reportCache = mutableMapOf<String, Written>()
+
 /** Phone version of the web "Parent report": write in the parent's language, read aloud, share a link. */
 @Composable
 fun ReportsScreen(
@@ -206,10 +180,12 @@ fun ReportsScreen(
     val student = roster.firstOrNull { it.id == studentId } ?: roster.firstOrNull()
     var lang by remember(student?.id) { mutableStateOf(student?.parentLang ?: "English") }
     var report by remember(student?.id, lang) { mutableStateOf<String?>(null) }
+    var onPhone by remember(student?.id, lang) { mutableStateOf(true) }
+    var attempt by remember { mutableIntStateOf(0) }
     var wav by remember(student?.id, lang) { mutableStateOf<ByteArray?>(null) }
     var link by remember(student?.id, lang) { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember(student?.id, lang) { mutableStateOf<String?>(null) }
+    var error by remember(student?.id, lang) { mutableStateOf<String?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var playing by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { player?.release() } }
@@ -222,6 +198,25 @@ fun ReportsScreen(
         return
     }
     val graded = perfOf(student).count > 0
+    val facts = if (graded) reportFacts(student) else ""
+    // Choosing a student or language is enough: the report writes itself, and is reused if nothing changed.
+    LaunchedEffect(student.id, lang, facts, attempt) {
+        if (!graded) return@LaunchedEffect
+        val cacheKey = "${student.id}|$lang|$facts"
+        val cached = if (attempt == 0) reportCache[cacheKey] else null
+        if (cached != null) { report = cached.text; onPhone = cached.onDevice; return@LaunchedEffect }
+        error = null; wav = null; link = null; report = null; busy = "report"
+        try {
+            val written = writeParentReport(student, lang, cloudModel)
+            reportCache[cacheKey] = written
+            report = written.text; onPhone = written.onDevice
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = friendly(e)
+        }
+        busy = null
+    }
 
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Parent report", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = RInk)
@@ -235,23 +230,11 @@ fun ReportsScreen(
                     Pick("Language", lang, (LANGUAGE_CHOICES + lang).distinct(), Modifier.weight(1f)) { lang = it }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                error = null; busy = "report"; wav = null; link = null
-                                runCatching { writeReport(cloudModel, student, lang) }
-                                    .onSuccess { report = it }.onFailure { error = friendly(it) }
-                                busy = null
-                            }
-                        },
-                        enabled = busy == null && graded, shape = RPill,
-                        colors = ButtonDefaults.buttonColors(containerColor = RCream, contentColor = RFrame, disabledContainerColor = Color(0xFF3A3A3C), disabledContentColor = Color(0xFF8E8E93)),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        if (busy == "report") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = RFrame)
-                        else Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp)); Text("Write", fontWeight = FontWeight.Bold)
-                    }
+                    OutlinedButton(
+                        onClick = { attempt++ }, enabled = busy == null && graded, shape = RPill,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White, disabledContentColor = Color(0xFF8E8E93)),
+                        modifier = Modifier.height(48.dp)
+                    ) { Icon(Icons.Rounded.Refresh, contentDescription = "Write again", modifier = Modifier.size(18.dp)) }
                     Button(
                         onClick = {
                             val text = report ?: return@Button
@@ -296,15 +279,13 @@ fun ReportsScreen(
             }
         }
 
-        if (busy == "report" || busy == "voice") {
-            Surface(shape = RCard, color = Color.White, modifier = Modifier.fillMaxWidth()) {
-                Text(if (busy == "report") "Writing in $lang…" else "Recording the voice note…", color = RMuted, modifier = Modifier.padding(18.dp))
-            }
-        }
+        if (busy == "report") AiProgress(Icons.Rounded.Translate, "Writing in $lang", listOf("Reading ${student.first}'s grades", "Writing the note", "Checking every number"))
+        if (busy == "voice") AiProgress(Icons.Rounded.GraphicEq, "Making the voice note", listOf("Recording the voice", "Saving for the parent", "Creating the link"), voice = true)
 
         report?.let { text ->
             Surface(shape = RCard, color = Color.White, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    EngineBadge(onPhone)
                     Text(text, fontSize = 15.sp, lineHeight = 23.sp, color = RInk)
                     wav?.let { bytes ->
                         Button(
@@ -356,88 +337,59 @@ fun ReportsScreen(
     }
 }
 
-/** Phone version of the web "Class summary": what to reteach. */
+/** Phone version of the web "Class summary": appears by itself, with nothing to press. */
 @Composable
 fun SummaryScreen(roster: List<StudentSummary>, cloudModel: String, modifier: Modifier = Modifier) {
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var common by remember { mutableStateOf<List<Triple<String, String, Int>>>(emptyList()) }
-    var reteach by remember { mutableStateOf<List<String>>(emptyList()) }
-    var help by remember { mutableStateOf<List<String>>(emptyList()) }
-    var done by remember { mutableStateOf(false) }
-    val graded = roster.filter { perfOf(it).count > 0 }
+    val stats = classStats(roster)
+    val any = roster.any { perfOf(it).count > 0 }
+    var plan by remember(stats.planFacts) { mutableStateOf<Written?>(null) }
+    var busy by remember(stats.planFacts) { mutableStateOf(false) }
+    LaunchedEffect(stats.planFacts) {
+        if (!any) return@LaunchedEffect
+        busy = true
+        plan = try {
+            writeClassPlan(stats, cloudModel)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null // the counted plan below is still correct without any model
+        }
+        busy = false
+    }
 
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Class summary", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = RInk, modifier = Modifier.weight(1f))
-        }
-        Button(
-            onClick = {
-                scope.launch {
-                    error = null; busy = true
-                    runCatching {
-                        val data = JSONArray(graded.map { s ->
-                            JSONObject(mapOf(
-                                "name" to s.name, "latestPct" to (perfOf(s).latest ?: 0),
-                                "mistakes" to JSONArray(s.mistakes.map { JSONObject(mapOf("id" to it.id, "skillCode" to it.skill, "expected" to it.expected, "got" to it.got)) })
-                            ))
-                        })
-                        val prompt = listOf(
-                            "You summarize class performance for a teacher using ONLY the provided submissions and curriculum skills.",
-                            "Skills: ${JSONObject(SKILL_DESC)}",
-                            "Student submissions: $data",
-                            "Return up to 4 commonMistakes, up to 3 reteachSkills (include skill code), and studentsNeedingHelp (names).",
-                            "Reply with JSON only: {\"commonMistakes\": [{\"questionId\": \"..\", \"pattern\": \"..\", \"count\": 0}], \"reteachSkills\": [\"..\"], \"studentsNeedingHelp\": [\"..\"]}"
-                        ).joinToString("\n")
-                        val res = withCloudRetry { textModel(cloudModel).generateContent(prompt) }
-                        val o = JSONObject(res.text.orEmpty().let { it.substring(it.indexOf('{'), it.lastIndexOf('}') + 1) })
-                        common = o.optJSONArray("commonMistakes")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.map { Triple(it.optString("questionId"), it.optString("pattern"), it.optInt("count")) } }.orEmpty()
-                        reteach = o.optJSONArray("reteachSkills")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
-                        help = o.optJSONArray("studentsNeedingHelp")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
-                        done = true
-                    }.onFailure { error = friendly(it) }
-                    busy = false
-                }
-            },
-            enabled = !busy && graded.isNotEmpty(), shape = RPill,
-            colors = ButtonDefaults.buttonColors(containerColor = RInk, contentColor = Color.White),
-            modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) {
-            if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-            else Icon(Icons.Rounded.BarChart, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp)); Text("Analyze class", fontWeight = FontWeight.Bold)
-        }
-        if (graded.isEmpty()) Text("Grade some papers first.", color = RMuted)
-        error?.let {
-            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFFFDECEA), modifier = Modifier.fillMaxWidth()) {
-                Text(it, color = Color(0xFFB42318), fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+        Text("Class summary", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = RInk)
+        if (!any) { Text("Grade some papers first.", color = RMuted); return@Column }
+        if (busy) AiProgress(Icons.Rounded.BarChart, "Planning tomorrow", listOf("Counting mistakes", "Writing the plan"))
+        else Surface(shape = RCard, color = RFrame, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                plan?.let { EngineBadge(it.onDevice) }
+                Text(plan?.text ?: stats.planFacts, fontSize = 16.sp, lineHeight = 24.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
-        if (busy) Surface(shape = RCard, color = Color.White, modifier = Modifier.fillMaxWidth()) { Text("Reading ${graded.size} students…", color = RMuted, modifier = Modifier.padding(18.dp)) }
-        if (done && !busy) {
-            Surface(shape = RCard, color = Color.White, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Common mistakes", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = RInk)
-                    common.forEach { (q, p, n) ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RWarn).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Q${q.removePrefix("Q")} · $p", fontSize = 13.sp, color = RInk, modifier = Modifier.weight(1f))
-                            Text("$n", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF8A4B08))
-                        }
+        Surface(shape = RCard, color = Color.White, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Common mistakes", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = RInk)
+                if (stats.common.isEmpty()) Text("No mistakes.", fontSize = 13.sp, color = RMuted)
+                stats.common.forEach { (q, skill, n) ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RWarn).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Question $q · $skill", fontSize = 13.sp, color = RInk, modifier = Modifier.weight(1f))
+                        Text(if (n == 1) "1 student" else "$n students", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = Color(0xFF8A4B08))
                     }
                 }
             }
-            Surface(shape = RCard, color = RMint, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Reteach next", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = RInk)
-                    reteach.forEach { Text("• $it", fontSize = 14.sp, color = RInk) }
-                }
+        }
+        Surface(shape = RCard, color = RMint, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Reteach next", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = RInk)
+                stats.reteach.forEach { Text("• ${it.replaceFirstChar(Char::uppercase)}", fontSize = 14.sp, color = RInk) }
             }
-            Surface(shape = RCard, color = RCream, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Needs support", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = RInk)
-                    help.forEach { Text("• $it", fontSize = 14.sp, color = RInk) }
-                }
+        }
+        Surface(shape = RCard, color = RCream, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Needs support", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = RInk)
+                if (stats.help.isEmpty()) Text("Everyone is at 70% or above.", fontSize = 13.sp, color = RMuted)
+                stats.help.forEach { Text("• $it", fontSize = 14.sp, color = RInk) }
             }
         }
         Spacer(Modifier.height(96.dp))
