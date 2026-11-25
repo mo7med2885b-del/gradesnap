@@ -39,3 +39,6 @@ Thumbs.db
 firestore-debug.log
 firebase-debug.log
 ui-debug.log
+
+# Kotlin compiler logs
+android/.kotlin/
