@@ -154,6 +154,9 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     var rubric by remember { mutableStateOf("") }
     var answerKey by remember { mutableStateOf(listOf<KeyItem>()) }
     var essays by remember { mutableStateOf<List<Pair<EssayResult?, String?>>>(emptyList()) }
+    var essayPick by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var essaySaved by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var batchUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var cloudModel by remember { mutableStateOf("gemini-3.5-flash-lite") }
     val grader = remember(cloudModel) { HybridGrader(cloudModelName = cloudModel) }
     LaunchedEffect(grader) { if (answerKey.isEmpty()) answerKey = grader.defaultKey }
@@ -281,6 +284,43 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
         batch = batch.map { if (it.index == i) f(it) else it }
     }
 
+    /** Same as the web's retry button: grade one failed page again. */
+    fun retryPage(i: Int) {
+        val uri = batchUris.getOrNull(i) ?: return
+        scope.launch {
+            updateBatch(i) { it.copy(status = "Grading", error = null, startedAt = System.currentTimeMillis()) }
+            runCatching {
+                val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
+                grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly)
+            }.onSuccess { res ->
+                if (res.engine == "on-device") onDeviceCount++ else cloudCount++
+                updateBatch(i) { it.copy(status = "Done", result = res) }
+                if (result == null) { result = res; selectedBatchIndex = i }
+            }.onFailure { e -> updateBatch(i) { it.copy(status = "Failed", error = e.message ?: e.toString()) } }
+        }
+    }
+
+    /** Saves an essay grade in the same shape the web writes. */
+    fun saveEssay(i: Int, r: EssayResult, st: StudentSummary) {
+        val classId = classData?.profile?.classId
+        if (classId != null) {
+            Firebase.firestore.collection("classes").document(classId).collection("submissions").document().set(
+                mapOf(
+                    "studentId" to st.id, "studentName" to st.name, "title" to "Essay",
+                    "score" to r.score, "maxScore" to 10, "pct" to r.score * 10,
+                    "engine" to "cloud", "gradedAt" to System.currentTimeMillis(), "source" to "android",
+                    "answers" to r.improvements.mapIndexed { n, imp ->
+                        mapOf(
+                            "id" to "E${n + 1}", "studentAnswer" to "Needs revision", "correct" to false,
+                            "confidence" to "high", "skillCode" to r.topic.take(12).ifBlank { "ESSAY" }, "expected" to imp
+                        )
+                    }
+                )
+            )
+        }
+        essaySaved = essaySaved + i
+    }
+
     /**
      * Grades many photos. Nano takes one image per request and the phone has one Nano,
      * so on-device pages run one after another; cloud pages run up to 4 at a time.
@@ -291,6 +331,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             scope.launch {
                 busy = true; errorMsg = null
                 essays = uris.map { null to null }
+                essayPick = emptyMap(); essaySaved = emptySet()
                 uris.forEachIndexed { i, uri ->
                     val out = runCatching { gradeEssay(withContext(Dispatchers.IO) { decodeUri(uri) }, cloudModel, rubric) }
                     essays = essays.toMutableList().also { it[i] = out.getOrNull() to out.exceptionOrNull()?.let { e -> friendly(e) } }
@@ -309,6 +350,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             assignedStudent = emptyMap()
             activeTab = AppTab.SNAP
             batch = uris.indices.map { BatchItem(it, "Queued") }
+            batchUris = uris
             // Small previews first, so the teacher sees every page in the queue right away.
             uris.forEachIndexed { i, uri ->
                 val thumb = withContext(Dispatchers.IO) {
@@ -732,7 +774,8 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                             selectedIndex = selectedBatchIndex,
                             onDevice = nanoStatus.startsWith("AVAILABLE"),
                             busy = busy,
-                            onSelect = { item ->
+                            onSelect = onSelect@{ item ->
+                                if (item.status == "Failed") { retryPage(item.index); return@onSelect }
                                 sheetIndex = item.index
                                 if (item.index != selectedBatchIndex) {
                                     result = item.result
@@ -772,7 +815,15 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
 
                     if (essayMode && essays.isNotEmpty()) {
                         Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            essays.forEachIndexed { i, (r, e) -> EssayCard(r, e, i + 1) }
+                            essays.forEachIndexed { i, (r, e) ->
+                                val picked = essayPick[i]?.let { id -> roster.firstOrNull { it.id == id } }
+                                    ?: r?.studentName?.takeIf { it.isNotBlank() }?.let { matchByName(it) }
+                                EssayCard(
+                                    r, e, i + 1, roster, picked, saved = i in essaySaved,
+                                    onPick = { essayPick = essayPick + (i to it.id) },
+                                    onSave = { if (r != null && picked != null) saveEssay(i, r, picked) }
+                                )
+                            }
                             Spacer(Modifier.height(96.dp))
                         }
                     } else if (result == null && !busy && batch.isEmpty()) {
@@ -1160,7 +1211,7 @@ private fun BatchProgressCard(
             androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(batch.size) { i ->
                     val item = batch[i]
-                    PageThumb(item, selected = item.index == selectedIndex, onClick = { if (item.result != null) onSelect(item) })
+                    PageThumb(item, selected = item.index == selectedIndex, onClick = { onSelect(item) })
                 }
             }
         }
@@ -1207,7 +1258,7 @@ private fun PageThumb(item: BatchItem, selected: Boolean, onClick: () -> Unit) {
                     color = when { grading -> EmeraldTeal; selected -> InkDark; else -> Hairline },
                     shape = shape
                 )
-                .clickable(enabled = item.result != null, onClick = onClick)
+                .clickable(enabled = item.result != null || item.status == "Failed", onClick = onClick)
         ) {
             item.thumb?.let {
                 androidx.compose.foundation.Image(
@@ -1249,7 +1300,7 @@ private fun PageThumb(item: BatchItem, selected: Boolean, onClick: () -> Unit) {
             }
             if (item.status == "Failed") {
                 Box(Modifier.fillMaxSize().background(Color(0xCCFDECEA)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.ErrorOutline, contentDescription = "Failed", tint = Color(0xFFB42318))
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = Color(0xFFB42318))
                 }
             }
             if (item.saved) {
@@ -1263,7 +1314,7 @@ private fun PageThumb(item: BatchItem, selected: Boolean, onClick: () -> Unit) {
             when (item.status) {
                 "Queued" -> "Waiting"
                 "Grading" -> "Reading…"
-                "Failed" -> "Failed"
+                "Failed" -> "Retry"
                 else -> "Page ${item.index + 1}"
             },
             fontSize = 11.sp, color = if (grading) EmeraldTeal else InkMuted, fontWeight = FontWeight.SemiBold
