@@ -269,7 +269,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             overrides = emptyMap()
             selectedBatchIndex = null
             assignedStudent = assignedStudent - (-1)
-            runCatching { grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly) }
+            runCatching { grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly, roster = roster.map { it.name }) }
                 .onSuccess { res ->
                     result = res
                     if (res.engine == "on-device") onDeviceCount++ else cloudCount++
@@ -291,7 +291,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             updateBatch(i) { it.copy(status = "Grading", error = null, startedAt = System.currentTimeMillis()) }
             runCatching {
                 val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
-                grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly)
+                grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly, roster = roster.map { it.name })
             }.onSuccess { res ->
                 if (res.engine == "on-device") onDeviceCount++ else cloudCount++
                 updateBatch(i) { it.copy(status = "Done", result = res) }
@@ -371,7 +371,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         updateBatch(i) { it.copy(status = "Grading", startedAt = System.currentTimeMillis()) }
                         runCatching {
                             val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
-                            grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly)
+                            grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly, roster = roster.map { it.name })
                         }.onSuccess { res ->
                             if (res.engine == "on-device") onDeviceCount++ else cloudCount++
                             updateBatch(i) { it.copy(status = "Done", result = res) }
