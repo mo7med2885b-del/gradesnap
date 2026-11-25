@@ -506,7 +506,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         Text(studentFor(sheetItem.index, sheetResult)?.name ?: "Page ${sheetItem.index + 1}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                         Text(if (sheetResult.engine == "on-device") "Graded on this phone" else "Graded in the cloud", fontSize = 12.5.sp, color = InkMuted)
                     }
-                    Text("${sheetResult.score}/${sheetResult.maxScore}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                    Text(if (sheetItem.index == selectedBatchIndex && overrides.isNotEmpty()) "${sheetResult.payload.answers.count { overrides[it.id] ?: it.correct }}/${sheetResult.maxScore}" else "${sheetResult.score}/${sheetResult.maxScore}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                 }
                 photo?.let { bmp ->
                     androidx.compose.foundation.Image(
@@ -515,13 +515,15 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, Hairline, RoundedCornerShape(16.dp))
                     )
                 }
-                sheetResult.payload.answers.forEach { a ->
+                sheetResult.payload.answers.forEach { a0 ->
+                    val mark = if (sheetItem.index == selectedBatchIndex) overrides[a0.id] ?: a0.correct else a0.correct
+                    val a = a0.copy(correct = mark)
                     val exp = answerKey.ifEmpty { grader.defaultKey }.firstOrNull { it.id == a.id }?.answer
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (a.correct) EmeraldSoft else WarnBg).padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("${a.id} · ${a.studentAnswer.ifBlank { "blank" }}" + if (!a.correct && exp != null) "  (expected $exp)" else "", fontSize = 13.5.sp, color = InkDark, modifier = Modifier.weight(1f))
+                        Text("${a.id} · ${a.studentAnswer.ifBlank { "blank" }}" + (if (!a.correct && exp != null) "  (expected $exp)" else "") + (if (a.correct != a0.correct) "  · changed by you" else ""), fontSize = 13.5.sp, color = InkDark, modifier = Modifier.weight(1f))
                         Icon(if (a.correct) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel, contentDescription = null, tint = if (a.correct) EmeraldTeal else Color(0xFFB42318), modifier = Modifier.size(18.dp))
                     }
                 }
@@ -968,6 +970,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     r.payload.answers.forEach { a ->
                                         val isCorrect = overrides[a.id] ?: a.correct
                                         val lowConf = a.confidence != "high"
+                                        val changed = isCorrect != a.correct
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
                                             color = if (lowConf) WarnBg else Color(0xFFF8FAFC),
@@ -991,7 +994,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                                     if (lowConf) {
                                                         Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = WarnText, modifier = Modifier.size(16.dp))
                                                     }
-                                                    Text(a.confidence, fontSize = 12.sp, color = InkMuted)
+                                                    Text(if (changed) "changed by you" else a.confidence, fontSize = 12.sp, fontWeight = if (changed) FontWeight.Bold else FontWeight.Normal, color = if (changed) WarnText else InkMuted)
                                                     Icon(
                                                         if (isCorrect) Icons.Rounded.CheckCircle else Icons.Rounded.Cancel,
                                                         contentDescription = null,
