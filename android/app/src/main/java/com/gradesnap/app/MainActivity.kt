@@ -895,7 +895,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         BatchProgressCard(
                             batch = batch,
                             selectedIndex = selectedBatchIndex,
-                            onDevice = nanoStatus.startsWith("AVAILABLE"),
+                            onDevice = !cloudOnly && nanoStatus.startsWith("AVAILABLE"),
                             busy = busy,
                             onSelect = onSelect@{ item ->
                                 if (item.status == "Failed") { retryPage(item.index); return@onSelect }
@@ -1282,9 +1282,16 @@ private fun BatchProgressCard(
                         else "${batch.count { it.status == "Done" }} of ${batch.size} pages graded",
                         fontWeight = FontWeight.Bold, fontSize = 15.sp, color = InkDark
                     )
+                    // Say where the finished pages were really graded, not where they were expected to be.
+                    val engines = batch.mapNotNull { it.result?.engine }
+                    val local = engines.count { it == "on-device" }
                     Text(
-                        if (onDevice) "On this phone · \$0"
-                        else "Cloud",
+                        when {
+                            engines.isEmpty() -> if (onDevice) "On this phone · \$0" else "Cloud"
+                            local == engines.size -> "On this phone · \$0"
+                            local == 0 -> "Cloud"
+                            else -> "$local on this phone · ${engines.size - local} in the cloud"
+                        },
                         fontSize = 12.sp, color = InkMuted
                     )
                 }
