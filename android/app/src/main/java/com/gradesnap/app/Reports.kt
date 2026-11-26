@@ -292,7 +292,7 @@ fun ReportsScreen(
             Surface(shape = RCard, color = Color.White, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     EngineBadge(onPhone)
-                    Text(text, fontSize = 15.sp, lineHeight = 23.sp, color = RInk)
+                    Text(text, fontSize = 15.sp, lineHeight = 23.sp, color = RInk, style = androidx.compose.ui.text.TextStyle(textDirection = androidx.compose.ui.text.style.TextDirection.Content), modifier = Modifier.fillMaxWidth())
                     wav?.let { bytes ->
                         Button(
                             onClick = {
