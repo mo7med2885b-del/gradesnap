@@ -20,6 +20,7 @@ import {
   LogOut,
   Printer,
   Share2,
+  Sparkles,
   TrendingUp,
   Users,
   Volume2,
@@ -139,6 +140,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
 
   const [summary, setSummary] = useState<Written | null>(null);
   const [summaryBusy, setSummaryBusy] = useState(false);
+  const [planGo, setPlanGo] = useState(0);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -336,7 +338,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
     skillScores: st.skillScores as Record<string, number>, recentMistakes: st.recentMistakes,
   });
 
-  // Choosing a student or language is enough: the report writes itself, and is reused if nothing changed.
+  // Nothing is written until the teacher presses Generate. A report already written for the same grades is shown again.
   const reportCache = useRef(new Map<string, Written>());
   const reportKey = selectedStudent && selectedStudent.quizHistory.length > 0
     ? `${selectedStudent.id}|${lang}|${reportFacts(factsOf(selectedStudent))}`
@@ -347,8 +349,9 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
     setShareUrl(null);
     setReportBusy(false);
     if (tab !== "reports" || !reportKey || !selectedStudent) return;
-    const cached = attempt === 0 ? reportCache.current.get(reportKey) : undefined;
+    const cached = attempt <= 1 ? reportCache.current.get(reportKey) : undefined;
     if (cached) { setReport(cached); return; }
+    if (attempt === 0) return;
     let stale = false;
     setReportBusy(true);
     setError(null);
@@ -371,8 +374,10 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
 
   const stats = classStats(graded.map(factsOf));
   const planKey = graded.length ? stats.planFacts : "";
+  // The counted plan shows at once; the AI-worded plan is written only when the teacher presses Generate.
+  useEffect(() => { setSummary(null); setPlanGo(0); }, [planKey]);
   useEffect(() => {
-    if (tab !== "summary" || !planKey) return;
+    if (tab !== "summary" || !planKey || planGo === 0) return;
     let stale = false;
     setSummary(null);
     setSummaryBusy(true);
@@ -383,7 +388,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
       .finally(() => { if (!stale) setSummaryBusy(false); });
     return () => { stale = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, planKey]);
+  }, [planGo]);
 
   const classAvg = graded.length ? Math.round(graded.reduce((a, s) => a + (latestPct(s) ?? 0), 0) / graded.length) : null;
   const needHelp = graded.filter((s) => (latestPct(s) ?? 100) < 70).sort((a, b) => (latestPct(a) ?? 0) - (latestPct(b) ?? 0));
@@ -603,9 +608,15 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                   </select>
                 </div>
                 <div className="controls">
-                  <button className="btn btn-secondary" onClick={() => setAttempt((n) => n + 1)} disabled={reportBusy || selectedStudent.quizHistory.length === 0} aria-label="Write again" title="Write again">
-                    <RefreshCw size={15} />
-                  </button>
+                  {report ? (
+                    <button className="btn btn-secondary" onClick={() => setAttempt((n) => n + 1)} disabled={reportBusy} aria-label="Write again" title="Write again">
+                      <RefreshCw size={15} />
+                    </button>
+                  ) : (
+                    <button className="btn btn-primary" onClick={() => setAttempt(1)} disabled={reportBusy || selectedStudent.quizHistory.length === 0}>
+                      {reportBusy ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />} Generate
+                    </button>
+                  )}
                   <button className="btn btn-emerald" onClick={onVoiceAndShare} disabled={voiceBusy || !report}>
                     {voiceBusy ? <Loader2 size={15} className="spin" /> : <Volume2 size={15} />} Voice + link
                   </button>
@@ -646,6 +657,11 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                 <div className="stat-card ink">
                   {summary && <EngineBadge onDevice={summary.onDevice} />}
                   <strong style={{ fontSize: 16, lineHeight: 1.5 }}>{summary?.text ?? stats.planFacts}</strong>
+                  <div className="controls" style={{ marginTop: 10 }}>
+                    <button className="btn btn-emerald" onClick={() => setPlanGo((n) => n + 1)}>
+                      {summary ? <RefreshCw size={15} /> : <Sparkles size={15} />} {summary ? "Write again" : "Generate plan"}
+                    </button>
+                  </div>
                 </div>
               ))}
               {graded.length > 0 && (

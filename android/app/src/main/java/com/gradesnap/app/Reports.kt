@@ -181,7 +181,7 @@ fun ReportsScreen(
     var lang by remember(student?.id) { mutableStateOf(student?.parentLang ?: "English") }
     var report by remember(student?.id, lang) { mutableStateOf<String?>(null) }
     var onPhone by remember(student?.id, lang) { mutableStateOf(true) }
-    var attempt by remember { mutableIntStateOf(0) }
+    var attempt by remember(student?.id, lang) { mutableIntStateOf(0) }
     var wav by remember(student?.id, lang) { mutableStateOf<ByteArray?>(null) }
     var link by remember(student?.id, lang) { mutableStateOf<String?>(null) }
     var busy by remember(student?.id, lang) { mutableStateOf<String?>(null) }
@@ -199,12 +199,13 @@ fun ReportsScreen(
     }
     val graded = perfOf(student).count > 0
     val facts = if (graded) reportFacts(student) else ""
-    // Choosing a student or language is enough: the report writes itself, and is reused if nothing changed.
+    // Nothing is written until the teacher presses Generate. A report already written for the same grades is shown again.
     LaunchedEffect(student.id, lang, facts, attempt) {
         if (!graded) return@LaunchedEffect
         val cacheKey = "${student.id}|$lang|$facts"
-        val cached = if (attempt == 0) reportCache[cacheKey] else null
+        val cached = if (attempt <= 1) reportCache[cacheKey] else null
         if (cached != null) { report = cached.text; onPhone = cached.onDevice; return@LaunchedEffect }
+        if (attempt == 0) { report = null; return@LaunchedEffect }
         error = null; wav = null; link = null; report = null; busy = "report"
         try {
             val written = writeParentReport(student, lang, cloudModel)
@@ -231,10 +232,15 @@ fun ReportsScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = { attempt++ }, enabled = busy == null && graded, shape = RPill,
+                        onClick = { attempt = if (report == null) 1 else attempt + 1 }, enabled = busy == null && graded, shape = RPill,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White, disabledContentColor = Color(0xFF8E8E93)),
-                        modifier = Modifier.height(48.dp)
-                    ) { Icon(Icons.Rounded.Refresh, contentDescription = "Write again", modifier = Modifier.size(18.dp)) }
+                        modifier = Modifier.height(48.dp).then(if (report == null) Modifier.weight(1f) else Modifier)
+                    ) {
+                        if (report == null) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp)); Text("Generate", fontWeight = FontWeight.Bold)
+                        } else Icon(Icons.Rounded.Refresh, contentDescription = "Write again", modifier = Modifier.size(18.dp))
+                    }
                     Button(
                         onClick = {
                             val text = report ?: return@Button
@@ -337,15 +343,16 @@ fun ReportsScreen(
     }
 }
 
-/** Phone version of the web "Class summary": appears by itself, with nothing to press. */
+/** Phone version of the web "Class summary": counts appear at once; the AI plan is written only when the teacher presses Generate. */
 @Composable
 fun SummaryScreen(roster: List<StudentSummary>, cloudModel: String, modifier: Modifier = Modifier) {
     val stats = classStats(roster)
     val any = roster.any { perfOf(it).count > 0 }
     var plan by remember(stats.planFacts) { mutableStateOf<Written?>(null) }
     var busy by remember(stats.planFacts) { mutableStateOf(false) }
-    LaunchedEffect(stats.planFacts) {
-        if (!any) return@LaunchedEffect
+    var go by remember(stats.planFacts) { mutableIntStateOf(0) }
+    LaunchedEffect(stats.planFacts, go) {
+        if (!any || go == 0) return@LaunchedEffect
         busy = true
         plan = try {
             writeClassPlan(stats, cloudModel)
@@ -365,6 +372,14 @@ fun SummaryScreen(roster: List<StudentSummary>, cloudModel: String, modifier: Mo
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 plan?.let { EngineBadge(it.onDevice) }
                 Text(plan?.text ?: stats.planFacts, fontSize = 16.sp, lineHeight = 24.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Button(
+                    onClick = { go++ }, shape = RPill,
+                    colors = ButtonDefaults.buttonColors(containerColor = RMint, contentColor = RFrame),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(if (plan == null) Icons.Rounded.AutoAwesome else Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp)); Text(if (plan == null) "Generate plan" else "Write again", fontWeight = FontWeight.Bold)
+                }
             }
         }
         Surface(shape = RCard, color = Color.White, modifier = Modifier.fillMaxWidth()) {
