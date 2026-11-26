@@ -17,7 +17,7 @@
 1. Open the link and click **Try a sample class, no sign-up** (preloaded with 10 fictional Grade 5 students and an answer key).
 2. Open **Grade** and load the built-in sample worksheets (runs on Chrome Gemini Nano if available, or Cloud Gemini automatically).
 3. Click any graded sheet to inspect the **original worksheet photo alongside per-question marks**, and click a mark to override it.
-4. Open **Reports**, select **Mateo Silva** (`Spanish`) — the **parent report writes itself** with every score verified in code — then click **Voice + link** to hear the spoken audio note and open the parent share page.
+4. Open **Reports**, select **Mateo Rivera** (`Spanish`) — the **parent report writes itself** with every score verified in code — then click **Voice + link** to hear the spoken audio note and open the parent share page.
 5. Open **Summary** to see exact mistake counts computed in code paired with a two-sentence reteach plan worded by the model.
 
 <!-- Add once public on YouTube:
@@ -153,7 +153,6 @@ Open `http://localhost:5173` and click **Try a sample class, no sign-up** — 10
 - Gemini free-tier cloud quotas cap requests per minute/day; large cloud batches retry automatically with backoff, and a brief pause may be needed between heavy runs.
 
 **Next:**
-- Automatic background download/warm-up onboarding flow for first-time AICore & Chrome Nano users.
 - Benchmark and tune prompts on a larger corpus of real classroom camera photos across grade levels.
 - Export term gradebooks to CSV/PDF for school administration records.
 

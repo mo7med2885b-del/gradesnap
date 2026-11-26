@@ -23,6 +23,7 @@ import {
   TrendingUp,
   Users,
   Volume2,
+  X,
 } from "lucide-react";
 import { ensureGuestAuth, isFirebaseConfigured, loadRuntimeConfig, type RuntimeConfig } from "./firebase";
 import {
@@ -118,6 +119,10 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
 
   const [nanoState, setNanoState] = useState("checking");
   const [nanoPct, setNanoPct] = useState<number | null>(null);
+  const [nanoPromptDismissed, setNanoPromptDismissed] = useState<boolean>(() => {
+    try { return sessionStorage.getItem("gradesnap_nano_prompt_dismissed") === "1"; } catch { return false; }
+  });
+  const [nanoDownloadErr, setNanoDownloadErr] = useState<string | null>(null);
   const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfig | null>(null);
   const [answerKey, setAnswerKey] = useState<AnswerKeyQuestion[]>(sampleData.assignment.questions as AnswerKeyQuestion[]);
   const [onDeviceCount, setOnDeviceCount] = useState(0);
@@ -203,14 +208,24 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
     setAttempt(0);
   }
 
+  function dismissNanoPrompt() {
+    setNanoPromptDismissed(true);
+    try { sessionStorage.setItem("gradesnap_nano_prompt_dismissed", "1"); } catch { /* ignore */ }
+  }
+
   async function onGetNano() {
+    setNanoDownloadErr(null);
     setNanoState("downloading");
     setNanoPct(0);
     try {
       await downloadChromeNano(setNanoPct);
-      setNanoState((await checkChromeNanoStatus()).state);
+      const next = (await checkChromeNanoStatus()).state;
+      setNanoState(next);
+      if (next === "available") setNanoPromptDismissed(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setNanoDownloadErr(msg);
+      setError(msg);
       setNanoState("downloadable");
     } finally {
       setNanoPct(null);
@@ -674,6 +689,60 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
           onSave={onSaveStudent}
           onClose={() => setDialog(null)}
         />
+      )}
+      {!sharedToken && !nanoPromptDismissed && (nanoState === "downloadable" || nanoState === "downloading") && (
+        <div
+          className="modal-back"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Download Gemini Nano"
+          onMouseDown={(e) => e.target === e.currentTarget && dismissNanoPrompt()}
+        >
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="card-header">
+              <div className="card-title-row">
+                <Cpu size={18} color="#0d7a5f" />
+                <h3 className="card-title">Download Gemini Nano</h3>
+              </div>
+              <button type="button" className="gw-icon" onClick={dismissNanoPrompt} aria-label="Close"><X size={16} /></button>
+            </div>
+            <p className="card-desc" style={{ margin: 0, lineHeight: 1.55 }}>
+              In order to use GradeSnap for free and offline on this browser, download <strong>Gemini Nano</strong> once. Student worksheet photos stay on your device.
+            </p>
+            {nanoState === "downloading" && (
+              <div className="gw-progress">
+                <div className="gw-progress-top">
+                  <span>{nanoPct === null || nanoPct === 0 ? "Starting Gemini Nano download…" : nanoPct >= 100 ? "Finishing setup…" : "Downloading Gemini Nano…"}</span>
+                  <strong style={{ fontVariantNumeric: "tabular-nums" }}>{nanoPct ?? 0}%</strong>
+                </div>
+                <div className="gw-bar-track" style={{ background: "var(--surface-muted)" }}>
+                  <div className="gw-bar-fill" style={{ width: `${Math.max(2, Math.min(100, nanoPct ?? 0))}%`, background: "var(--emerald)" }} />
+                </div>
+              </div>
+            )}
+            {nanoDownloadErr && (
+              <div className="alert" style={{ margin: 0 }}>
+                <AlertCircle size={15} /><span>{nanoDownloadErr}</span>
+              </div>
+            )}
+            <div className="modal-actions">
+              {nanoState === "downloading" ? (
+                <button type="button" className="btn btn-secondary" onClick={dismissNanoPrompt}>
+                  Hide (continues in background)
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="btn btn-secondary" onClick={dismissNanoPrompt}>
+                    Not now (use Cloud)
+                  </button>
+                  <button type="button" className="btn btn-emerald" onClick={onGetNano}>
+                    <Download size={15} /> Download Gemini Nano
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

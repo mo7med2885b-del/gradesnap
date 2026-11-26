@@ -162,6 +162,9 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     LaunchedEffect(grader) { if (answerKey.isEmpty()) answerKey = grader.defaultKey }
 
     var nanoStatus by remember { mutableStateOf("Checking...") }
+    var nanoPromptDismissed by remember { mutableStateOf(false) }
+    var nanoDownloading by remember { mutableStateOf(false) }
+    var nanoDownloadError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var syncMsg by remember { mutableStateOf<String?>(null) }
@@ -236,6 +239,51 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     fun studentFor(key: Int, r: GradeResult?): StudentSummary? =
         assignedStudent[key]?.let { id -> roster.firstOrNull { it.id == id } }
             ?: r?.let { matchByName(it.payload.studentName) }
+
+    fun startNanoDownload() {
+        if (nanoDownloading) return
+        nanoDownloading = true
+        nanoDownloadError = null
+        nanoStatus = "Requesting download..."
+        // Poll the real status too: AICore may download without emitting progress events.
+        val poller = scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(5000)
+                val st = runCatching { grader.checkOnDeviceStatus() }.getOrElse { "Err: ${it.message}" }
+                android.util.Log.i("GradeSnapSpike", "poll status=$st")
+                if (st.startsWith("AVAILABLE")) {
+                    nanoStatus = st
+                    nanoDownloading = false
+                    nanoPromptDismissed = true
+                    break
+                }
+                if (!nanoStatus.startsWith("Downloading")) nanoStatus = "$st (waiting...)"
+            }
+        }
+        scope.launch {
+            runCatching {
+                grader.downloadOnDeviceModel().collect {
+                    android.util.Log.i("GradeSnapSpike", "download: $it")
+                    nanoStatus = it
+                    if (it.startsWith("AVAILABLE")) {
+                        nanoDownloading = false
+                        nanoPromptDismissed = true
+                        poller.cancel()
+                    } else if (it.startsWith("Download failed")) {
+                        nanoDownloadError = it
+                        nanoDownloading = false
+                        poller.cancel()
+                    }
+                }
+            }.onFailure {
+                android.util.Log.e("GradeSnapSpike", "download failed", it)
+                nanoDownloadError = it.message ?: "Download failed"
+                nanoStatus = "Download error: ${it.message}"
+                nanoDownloading = false
+                poller.cancel()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         // Sign-in now happens in onboarding (AppRoot); this screen always has a user.
@@ -531,6 +579,55 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
         }
     }
 
+    if (!nanoPromptDismissed && (nanoStatus == "DOWNLOADABLE" || nanoDownloading)) {
+        AlertDialog(
+            onDismissRequest = { nanoPromptDismissed = true },
+            containerColor = SurfaceWhite,
+            icon = { Icon(Icons.Rounded.Memory, contentDescription = null, tint = EmeraldTeal) },
+            title = { Text("Download Gemini Nano", fontWeight = FontWeight.Bold, color = InkDark) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "In order to use GradeSnap for free and offline on this phone, download Gemini Nano once. Student worksheet photos stay on your device.",
+                        fontSize = 14.sp,
+                        color = InkMuted
+                    )
+                    if (nanoDownloading) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().clip(PillShape),
+                            color = EmeraldTeal,
+                            trackColor = EmeraldSoft
+                        )
+                        Text(nanoStatus, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = InkDark)
+                    }
+                    nanoDownloadError?.let { err ->
+                        Text(err, fontSize = 12.5.sp, color = Color(0xFFB42318))
+                    }
+                }
+            },
+            confirmButton = {
+                if (nanoDownloading) {
+                    TextButton(onClick = { nanoPromptDismissed = true }) {
+                        Text("Hide (continues in background)", color = InkDark)
+                    }
+                } else {
+                    Button(
+                        onClick = { startNanoDownload() },
+                        shape = PillShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal)
+                    ) { Text("Download Gemini Nano") }
+                }
+            },
+            dismissButton = {
+                if (!nanoDownloading) {
+                    TextButton(onClick = { nanoPromptDismissed = true }) {
+                        Text("Not now", color = InkMuted)
+                    }
+                }
+            }
+        )
+    }
+
     val bgBrush = Brush.verticalGradient(colors = listOf(PageBlue, Color(0xFFEFF5FC)))
 
     Box(
@@ -566,6 +663,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 }
 
                 val isNanoReady = nanoStatus.startsWith("AVAILABLE")
+                val isNanoDownloading = nanoDownloading || nanoStatus.startsWith("Downloading") || nanoStatus.startsWith("DOWNLOADING")
                 Surface(
                     shape = PillShape,
                     color = if (isNanoReady) EmeraldSoft else SteelSoft
@@ -576,13 +674,17 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            if (isNanoReady) Icons.Rounded.Memory else Icons.Rounded.Cloud,
+                            if (isNanoReady || isNanoDownloading) Icons.Rounded.Memory else Icons.Rounded.Cloud,
                             contentDescription = null,
                             tint = if (isNanoReady) EmeraldTeal else SteelBlue,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            if (isNanoReady) "Nano Ready" else "Cloud Hybrid",
+                            when {
+                                isNanoReady -> "Nano Ready"
+                                isNanoDownloading -> "Downloading Nano…"
+                                else -> "Cloud Hybrid"
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isNanoReady) EmeraldTeal else SteelBlue
@@ -1070,33 +1172,9 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     shape = PillShape,
                                     colors = ButtonDefaults.buttonColors(containerColor = InkDark)
                                 ) { Text("Re-check Nano") }
-                                if (nanoStatus == "DOWNLOADABLE") {
+                                if (nanoStatus == "DOWNLOADABLE" && !nanoDownloading) {
                                     Button(
-                                        onClick = {
-                                            nanoStatus = "Requesting download..."
-                                            // Poll the real status too: AICore may download without emitting progress events.
-                                            val poller = scope.launch {
-                                                while (true) {
-                                                    kotlinx.coroutines.delay(5000)
-                                                    val st = runCatching { grader.checkOnDeviceStatus() }.getOrElse { "Err: ${it.message}" }
-                                                    android.util.Log.i("GradeSnapSpike", "poll status=$st")
-                                                    if (st.startsWith("AVAILABLE")) { nanoStatus = st; break }
-                                                    if (!nanoStatus.startsWith("Downloading")) nanoStatus = "$st (waiting...)"
-                                                }
-                                            }
-                                            scope.launch {
-                                                runCatching {
-                                                    grader.downloadOnDeviceModel().collect {
-                                                        android.util.Log.i("GradeSnapSpike", "download: $it")
-                                                        nanoStatus = it
-                                                    }
-                                                }.onFailure {
-                                                    android.util.Log.e("GradeSnapSpike", "download failed", it)
-                                                    nanoStatus = "Download error: ${it.message}"
-                                                    poller.cancel()
-                                                }
-                                            }
-                                        },
+                                        onClick = { startNanoDownload() },
                                         shape = PillShape,
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal)
                                     ) { Text("Download Nano") }
