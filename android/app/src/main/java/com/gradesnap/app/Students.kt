@@ -145,7 +145,7 @@ fun buildRoster(base: List<RosterStudent>, subs: List<Map<String, Any?>>): List<
         Mistake(it["id"] as? String ?: "", it["studentAnswer"] as? String ?: "", it["expected"] as? String ?: "", it["skillCode"] as? String ?: "")
     }
     val totals = mutableMapOf<String, IntArray>()
-    mine.forEach { s ->
+    mine.filter { it["title"] != "Essay" }.forEach { s ->
         (s["answers"] as? List<Map<String, Any?>>)?.forEach { a ->
             val c = totals.getOrPut(a["skillCode"] as? String ?: "GEN") { IntArray(2) }
             c[1]++; if (a["correct"] == true) c[0]++

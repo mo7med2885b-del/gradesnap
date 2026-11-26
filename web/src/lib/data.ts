@@ -72,7 +72,8 @@ export function deriveStudents(
   return roster.map((r) => {
     const mine = subs.filter((s) => s.studentId === r.id);
     const skillTotals: Record<string, { ok: number; all: number }> = {};
-    for (const s of mine) {
+    // Essay feedback is not a curriculum skill, so essays stay out of the skill scores.
+    for (const s of mine.filter((m) => m.title !== "Essay")) {
       for (const a of s.answers) {
         const t = (skillTotals[a.skillCode || "GEN"] ??= { ok: 0, all: 0 });
         t.all += 1;

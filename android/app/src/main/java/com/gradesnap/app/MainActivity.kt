@@ -704,7 +704,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     // Skills come from the saved pages (shared with the web); the sample class uses fixed demo values.
                     val skillStats: List<Pair<String, Int>> = if (classData != null) {
                         val t = mutableMapOf<String, IntArray>()
-                        subs.forEach { s ->
+                        subs.filter { it["title"] != "Essay" }.forEach { s ->
                             @Suppress("UNCHECKED_CAST")
                             (s["answers"] as? List<Map<String, Any?>>)?.forEach { a ->
                                 val code = (a["skillCode"] as? String) ?: "GEN"
