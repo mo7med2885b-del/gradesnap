@@ -1136,7 +1136,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                             Column(Modifier.weight(1f)) {
                                 Text(classData?.profile?.displayName ?: "Sample class", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(
-                                    if (classData != null) "${Firebase.auth.currentUser?.email ?: ""} · same class on the web"
+                                    if (classData != null) "Same class on the web"
                                     else "Guest session · nothing is saved to an account",
                                     color = Color(0xFFA1A1AA), fontSize = 12.sp
                                 )

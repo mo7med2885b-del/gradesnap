@@ -237,7 +237,7 @@ fun ReportsScreen(
                         modifier = Modifier.height(48.dp).then(if (report == null) Modifier.weight(1f) else Modifier)
                     ) {
                         if (report == null) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp)); Text("Generate", fontWeight = FontWeight.Bold)
                         } else Icon(Icons.Rounded.Refresh, contentDescription = "Write again", modifier = Modifier.size(18.dp))
                     }
@@ -377,7 +377,7 @@ fun SummaryScreen(roster: List<StudentSummary>, cloudModel: String, modifier: Mo
                     colors = ButtonDefaults.buttonColors(containerColor = RMint, contentColor = RFrame),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Icon(if (plan == null) Icons.Rounded.AutoAwesome else Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(if (plan == null) Icons.Rounded.Edit else Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp)); Text(if (plan == null) "Generate plan" else "Write again", fontWeight = FontWeight.Bold)
                 }
             }

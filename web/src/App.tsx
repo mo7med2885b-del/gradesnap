@@ -20,7 +20,7 @@ import {
   LogOut,
   Printer,
   Share2,
-  Sparkles,
+  PenLine,
   TrendingUp,
   Users,
   Volume2,
@@ -614,7 +614,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                     </button>
                   ) : (
                     <button className="btn btn-primary" onClick={() => setAttempt(1)} disabled={reportBusy || selectedStudent.quizHistory.length === 0}>
-                      {reportBusy ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />} Generate
+                      {reportBusy ? <Loader2 size={15} className="spin" /> : <PenLine size={15} />} Generate
                     </button>
                   )}
                   <button className="btn btn-emerald" onClick={onVoiceAndShare} disabled={voiceBusy || !report}>
@@ -659,7 +659,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
                   <strong style={{ fontSize: 16, lineHeight: 1.5 }}>{summary?.text ?? stats.planFacts}</strong>
                   <div className="controls" style={{ marginTop: 10 }}>
                     <button className="btn btn-emerald" onClick={() => setPlanGo((n) => n + 1)}>
-                      {summary ? <RefreshCw size={15} /> : <Sparkles size={15} />} {summary ? "Write again" : "Generate plan"}
+                      {summary ? <RefreshCw size={15} /> : <PenLine size={15} />} {summary ? "Write again" : "Generate plan"}
                     </button>
                   </div>
                 </div>
