@@ -553,6 +553,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     Column(Modifier.weight(1f)) {
                         Text(studentFor(sheetItem.index, sheetResult)?.name ?: "Page ${sheetItem.index + 1}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                         Text(if (sheetResult.engine == "on-device") "Graded on this phone" else "Graded in the cloud", fontSize = 12.5.sp, color = InkMuted)
+                        sheetResult.escalation?.let { Text("Nano tried first: $it", fontSize = 12.sp, color = SteelBlue, fontWeight = FontWeight.SemiBold) }
                     }
                     Text(if (sheetItem.index == selectedBatchIndex && overrides.isNotEmpty()) "${sheetResult.payload.answers.count { overrides[it.id] ?: it.correct }}/${sheetResult.maxScore}" else "${sheetResult.score}/${sheetResult.maxScore}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                 }
@@ -1005,6 +1006,9 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                         }
                                     }
                                     Text("$computedScore/${r.maxScore}", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                                }
+                                r.escalation?.let {
+                                    Text("Nano tried first: $it", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SteelBlue)
                                 }
 
                                 Row(
