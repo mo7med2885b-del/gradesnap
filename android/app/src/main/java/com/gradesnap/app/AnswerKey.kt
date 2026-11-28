@@ -44,7 +44,8 @@ fun keyToMap(key: SavedKey): Map<String, Any> = mapOf(
 fun keyFromList(raw: List<Map<*, *>>): List<KeyItem> {
     val seen = mutableSetOf<String>()
     return raw.take(60).mapIndexed { i, q ->
-        fun text(k: String) = q[k]?.toString()?.trim().orEmpty()
+        // JSON null from the model arrives as JSONObject.NULL, which prints as "null".
+        fun text(k: String) = q[k]?.takeIf { it !== JSONObject.NULL }?.toString()?.trim().orEmpty()
         var id = text("id").replace(Regex("^(question|q)\\s*", RegexOption.IGNORE_CASE), "").trimEnd('.', ')', ':').ifBlank { "${i + 1}" }
         while (!seen.add(id)) id += "b"
         KeyItem(

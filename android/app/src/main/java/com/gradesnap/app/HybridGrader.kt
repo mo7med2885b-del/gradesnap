@@ -41,13 +41,31 @@ data class GradePagePayload(
 
 data class GradeResult(
     val payload: GradePagePayload,
-    val score: Int,
+    val key: List<KeyItem>, // the key this page was marked with; later key edits must not change it
     val maxScore: Int,
     val engine: String, // "on-device" | "cloud"
     val latencyMs: Long,
     val rawJson: String,
     val escalation: String? = null
-)
+) {
+    /** Points awarded with the teacher's marks: right = full points; an open "partial" keeps half unless it was right before. */
+    fun scoreWith(marks: Map<String, Boolean>): Double {
+        val points = key.associate { it.id to it.points.toDouble() }
+        return payload.answers.filter { it.graded }.sumOf { a ->
+            val full = points[a.id] ?: 0.0
+            when {
+                marks[a.id] ?: a.correct -> full
+                !a.correct && a.judgement == "partial" && a.studentAnswer.isNotEmpty() -> full / 2
+                else -> 0.0
+            }
+        }
+    }
+
+    val score: Double get() = scoreWith(emptyMap())
+}
+
+/** 3.0 -> "3", 3.5 -> "3.5" */
+fun fmtScore(score: Double): String = if (score % 1.0 == 0.0) score.toInt().toString() else score.toString()
 
 data class KeyItem(val id: String, val answer: String, val points: Int = 1, val skill: String = "GEN", val type: String = "exact", val prompt: String = "")
 
@@ -208,7 +226,6 @@ class HybridGrader(
 
         // Deterministic grading in code: compare what was read with the answer key.
         val readById = read.answers.associateBy { it.id.trim() }
-        var awardedTotal = 0.0
         val payload = GradePagePayload(
             studentName = read.studentName,
             answers = key.map { k ->
@@ -220,24 +237,21 @@ class HybridGrader(
                     "rating" -> GradedAnswer(k.id, written, false, conf, type = "rating", graded = false)
                     "open" -> {
                         val j = a?.judgement?.lowercase().orEmpty().ifBlank { "incorrect" }
-                        val pts = if (written.isEmpty()) 0.0 else when (j) { "correct" -> k.points.toDouble(); "partial" -> k.points / 2.0; else -> 0.0 }
-                        awardedTotal += pts
                         GradedAnswer(k.id, written, j == "correct" && written.isNotEmpty(), conf, type = "open", judgement = j, feedback = a?.feedback.orEmpty())
                     }
                     else -> {
                         val ok = if (k.type == "choice") written.isNotEmpty() && normalizeChoice(written) == normalizeChoice(k.answer) else isAnswerCorrect(written, k.answer)
-                        if (ok) awardedTotal += k.points
                         GradedAnswer(k.id, written, ok, conf, type = k.type)
                     }
                 }
             }
         )
         val maxScore = key.filter { it.type != "rating" }.sumOf { it.points }
-        val score = kotlin.math.round(awardedTotal).toInt()
 
         val engine = if (response.inferenceSource == InferenceSource.ON_DEVICE) "on-device" else "cloud"
-        Log.i("GradeSnapSpike", "engine=$engine latency=${latencyMs}ms score=$score/$maxScore esc=$escalation")
-        return GradeResult(payload, score, maxScore, engine, latencyMs, raw, escalation)
+        val result = GradeResult(payload, key, maxScore, engine, latencyMs, raw, escalation)
+        Log.i("GradeSnapSpike", "engine=$engine latency=${latencyMs}ms score=${result.score}/$maxScore esc=$escalation")
+        return result
     }
 
     /** Cloud call that retries when the model is briefly overloaded (429 / 5xx). */

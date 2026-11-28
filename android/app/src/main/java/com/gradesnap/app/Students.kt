@@ -137,7 +137,7 @@ fun buildRoster(base: List<RosterStudent>, subs: List<Map<String, Any?>>): List<
             whenMs = (it["gradedAt"] as? Number)?.toLong() ?: 0L,
             title = it["title"] as? String ?: "Worksheet",
             engine = it["engine"] as? String ?: "",
-            score = "${(it["score"] as? Number)?.toInt() ?: 0}/${(it["maxScore"] as? Number)?.toInt() ?: 0}"
+            score = "${fmtScore((it["score"] as? Number)?.toDouble() ?: 0.0)}/${(it["maxScore"] as? Number)?.toInt() ?: 0}"
         )
     }
     val last = mine.lastOrNull()

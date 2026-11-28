@@ -46,6 +46,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.firestore
 import com.google.firebase.remoteconfig.remoteConfig
 import com.google.firebase.remoteconfig.remoteConfigSettings
@@ -173,7 +174,8 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var syncMsg by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<GradeResult?>(null) }
-    var overrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    // The teacher's flipped marks per page (key = batch index, or -1 for a single page).
+    var overrides by remember { mutableStateOf<Map<Int, Map<String, Boolean>>>(emptyMap()) }
     var onDeviceCount by remember { mutableIntStateOf(0) }
     var cloudCount by remember { mutableIntStateOf(0) }
     // A real teacher's class comes from Firestore (same docs as the web). The demo class is local.
@@ -181,6 +183,10 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     var baseStudents by remember { mutableStateOf(classData?.students ?: emptyList()) }
     val classTitle = classData?.profile?.className ?: "Grade 5 Maths · Room 3"
 
+    // A class may already have a key: until we know, editing the sample key would overwrite it.
+    var keyKnown by remember { mutableStateOf(classData == null) }
+    // Offline with nothing cached: grading goes on, editing waits for the server.
+    var keyCacheMiss by remember { mutableStateOf(false) }
     // Follow the class live: pages, students and sent reports are shared with the web app.
     var subs by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
     var reports by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
@@ -200,11 +206,22 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
         }
         val r3 = cls?.collection("reports")?.addSnapshotListener { snap, _ -> reports = snap?.documents?.map { it.data ?: emptyMap() } ?: emptyList() }
         var firstKey = true
-        val r4 = cls?.collection("answerKey")?.document("current")?.addSnapshotListener { snap, _ ->
-            // Skip echoes of this phone's own typing, so the cursor never jumps.
-            if (snap == null || (!firstKey && snap.metadata.hasPendingWrites())) return@addSnapshotListener
-            firstKey = false
+        var lastList: List<*>? = null
+        // Metadata changes included: "the server says there is no key" may differ from the cache only in metadata.
+        val r4 = cls?.collection("answerKey")?.document("current")?.addSnapshotListener(MetadataChanges.INCLUDE) { snap, e ->
+            if (snap == null) {
+                errorMsg = "Could not load your answer key: ${e?.message}"
+                return@addSnapshotListener
+            }
+            if (snap.exists() || !snap.metadata.isFromCache) keyKnown = true else keyCacheMiss = true
             val list = snap.get("questions") as? List<*>
+            // Skip echoes of this phone's own typing (and their later server confirmation), so the cursor never jumps.
+            if (!firstKey && (snap.metadata.hasPendingWrites() || list == lastList)) {
+                lastList = list
+                return@addSnapshotListener
+            }
+            firstKey = false
+            lastList = list
             savedKey = list?.let { SavedKey(keyFromList(it.filterIsInstance<Map<*, *>>()), snap.getString("source") ?: "teacher") }
         }
         onDispose { r1?.remove(); r2?.remove(); r3?.remove(); r4?.remove() }
@@ -522,7 +539,6 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     /** Returns false (and shows why) when the page has no student yet. */
     fun saveSubmissionToFirestore(
         r: GradeResult,
-        answerOverrides: Map<String, Boolean> = overrides,
         key: Int = selectedBatchIndex ?: -1,
         announce: Boolean = true
     ): Boolean {
@@ -530,10 +546,14 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             errorMsg = "Choose which student this page belongs to, then save."
             return false
         }
+        val answerOverrides = overrides[key].orEmpty()
+        // Marked here so the card's Save and Save all cannot both write the same page.
+        updateBatch(key) { it.copy(saved = true) }
         scope.launch {
             val uid = Firebase.auth.currentUser?.uid ?: "guest"
-            val keyById = answerKey.associateBy { it.id }
-            val finalAnswers = r.payload.answers.map { a ->
+            val keyById = r.key.associateBy { it.id }
+            // Ratings are recorded on screen, never marked: left out, as the web does.
+            val finalAnswers = r.payload.answers.filter { it.graded }.map { a ->
                 val corr = answerOverrides[a.id] ?: a.correct
                 mapOf(
                     "id" to a.id,
@@ -544,12 +564,13 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     "expected" to (keyById[a.id]?.answer ?: "")
                 )
             }
-            val finalScore = finalAnswers.count { it["correct"] == true }
-            val pct = (finalScore * 100) / maxOf(1, r.maxScore)
+            val finalScore = r.scoreWith(answerOverrides)
+            val pct = (finalScore * 100 / maxOf(1, r.maxScore)).toInt()
+            val scoreText = "${fmtScore(finalScore)}/${r.maxScore}"
 
             if (classData == null) {
                 sampleRoster = sampleRoster.map {
-                    if (it.id == matched.id) it.copy(scorePct = pct, history = it.history + HistoryPt(pct, System.currentTimeMillis(), "Worksheet", r.engine, "$finalScore/${r.maxScore}")) else it
+                    if (it.id == matched.id) it.copy(scorePct = pct, history = it.history + HistoryPt(pct, System.currentTimeMillis(), "Worksheet", r.engine, scoreText)) else it
                 }
             }
 
@@ -571,8 +592,11 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             else
                 Firebase.firestore.collection("teachers").document(uid).collection("submissions")
             // Not awaited: offline writes queue on the phone and sync later.
-            col.document().set(data).addOnFailureListener { e -> errorMsg = "Could not save: ${e.message}" }
-            if (announce) syncMsg = "Saved ${matched.name} · $finalScore/${r.maxScore}"
+            col.document().set(data).addOnFailureListener { e ->
+                errorMsg = "Could not save: ${e.message}"
+                updateBatch(key) { if (it.result === r) it.copy(saved = false) else it }
+            }
+            if (announce) syncMsg = "Saved ${matched.name} · $scoreText"
         }
         return true
     }
@@ -605,7 +629,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         Text(if (sheetResult.engine == "on-device") "Graded on this phone" else "Graded in the cloud", fontSize = 12.5.sp, color = InkMuted)
                         sheetResult.escalation?.let { Text("Nano tried first: $it", fontSize = 12.sp, color = SteelBlue, fontWeight = FontWeight.SemiBold) }
                     }
-                    Text(if (sheetItem.index == selectedBatchIndex && overrides.isNotEmpty()) "${sheetResult.payload.answers.count { overrides[it.id] ?: it.correct }}/${sheetResult.maxScore}" else "${sheetResult.score}/${sheetResult.maxScore}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                    Text("${fmtScore(sheetResult.scoreWith(overrides[sheetItem.index].orEmpty()))}/${sheetResult.maxScore}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                 }
                 photo?.let { bmp ->
                     androidx.compose.foundation.Image(
@@ -615,9 +639,9 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     )
                 }
                 sheetResult.payload.answers.forEach { a0 ->
-                    val mark = if (sheetItem.index == selectedBatchIndex) overrides[a0.id] ?: a0.correct else a0.correct
+                    val mark = overrides[sheetItem.index]?.get(a0.id) ?: a0.correct
                     val a = a0.copy(correct = mark)
-                    val exp = answerKey.firstOrNull { it.id == a.id }?.answer
+                    val exp = sheetResult.key.firstOrNull { it.id == a.id }?.answer
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (a.correct) EmeraldSoft else WarnBg).padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -900,8 +924,8 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                 Surface(shape = PillShape, color = Color(0xFF3A3A3C), modifier = Modifier.clickable(enabled = !busy) { printWorksheet(printCtx) }) {
                                     Icon(Icons.Rounded.Print, contentDescription = "Print sheet", tint = Color(0xFFD4D4D8), modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp).size(20.dp))
                                 }
-                                Surface(shape = PillShape, color = Color(0xFF3A3A3C), modifier = Modifier.clickable(enabled = !busy) { keySheet = true }) {
-                                    Text("Key ${answerKey.size}", Modifier.padding(horizontal = 16.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFD4D4D8))
+                                Surface(shape = PillShape, color = Color(0xFF3A3A3C), modifier = Modifier.clickable(enabled = !busy && keyKnown) { keySheet = true }) {
+                                    Text(if (keyKnown) "Key ${answerKey.size}" else "Key …",Modifier.padding(horizontal = 16.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFD4D4D8))
                                 }
                                 listOf(false to "Auto", true to "Cloud").forEach { (c, label) ->
                                     Surface(
@@ -912,10 +936,16 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     }
                                 }
                             }
+                            // Essays do not use the key.
+                            val canGrade = !busy && (essayMode || keyKnown || keyCacheMiss)
+                            if (!essayMode && !keyKnown) Text(
+                                if (keyCacheMiss) "Your class key is not on this phone: marking with the sample key. Connect to edit it." else "Loading your answer key…",
+                                color = Color(0xFFD4D4D8), fontSize = 12.5.sp
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
                                     onClick = { launchCameraWithPermission() },
-                                    enabled = !busy,
+                                    enabled = canGrade,
                                     shape = PillShape,
                                     colors = ButtonDefaults.buttonColors(containerColor = Cream, contentColor = Frame, disabledContainerColor = Color(0xFF3A3A3C), disabledContentColor = Color(0xFF8E8E93)),
                                     modifier = Modifier.weight(1f).height(48.dp)
@@ -926,7 +956,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                 }
                                 Button(
                                     onClick = { galleryLauncher.launch("image/*") },
-                                    enabled = !busy,
+                                    enabled = canGrade,
                                     shape = PillShape,
                                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldSoft, contentColor = Frame, disabledContainerColor = Color(0xFF3A3A3C), disabledContentColor = Color(0xFF8E8E93)),
                                     modifier = Modifier.weight(1f).height(48.dp)
@@ -957,6 +987,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     if (!essayMode && batch.isNotEmpty()) {
                         BatchProgressCard(
                             batch = batch,
+                            overrides = overrides,
                             selectedIndex = selectedBatchIndex,
                             onDevice = !cloudOnly && nanoStatus.startsWith("AVAILABLE"),
                             busy = busy,
@@ -965,7 +996,6 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                 sheetIndex = item.index
                                 if (item.index != selectedBatchIndex) {
                                     result = item.result
-                                    overrides = emptyMap()
                                     selectedBatchIndex = item.index
                                 }
                             },
@@ -977,11 +1007,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                             var missing = 0
                                             batch.filter { it.result != null && !it.saved }.forEach { item ->
                                                 if (studentFor(item.index, item.result) == null) { missing++; return@forEach }
-                                                val ov = if (item.index == selectedBatchIndex) overrides else emptyMap()
-                                                if (saveSubmissionToFirestore(item.result!!, ov, item.index, announce = false)) {
-                                                    updateBatch(item.index) { it.copy(saved = true) }
-                                                    savedNow++
-                                                }
+                                                if (saveSubmissionToFirestore(item.result!!, item.index, announce = false)) savedNow++
                                             }
                                             syncMsg = if (savedNow > 0) "Saved $savedNow ${if (savedNow == 1) "page" else "pages"}" else null
                                             errorMsg = if (missing > 0) "$missing page(s) need a student: tap the page, then choose." else null
@@ -1037,7 +1063,9 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
 
                     result?.let { r ->
                         val isLocal = r.engine == "on-device"
-                        val computedScore = r.payload.answers.count { a -> overrides[a.id] ?: a.correct }
+                        val page = selectedBatchIndex ?: -1
+                        val marks = overrides[page].orEmpty()
+                        val saved = batch.any { it.index == page && it.saved }
                         Surface(
                             shape = CardShape,
                             color = SurfaceWhite,
@@ -1068,7 +1096,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                             )
                                         }
                                     }
-                                    Text("$computedScore/${r.maxScore}", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                                    Text("${fmtScore(r.scoreWith(marks))}/${r.maxScore}",fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
                                 }
                                 r.escalation?.let {
                                     Text("Nano tried first: $it", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SteelBlue)
@@ -1115,6 +1143,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                         }
                                         Text(
                                             when {
+                                                saved -> "Saved · marks are locked"
                                                 assignedStudent[key] != null -> "Chosen by you · tap a row to override a mark"
                                                 r.payload.studentName.isNotBlank() && student != null -> "Name read from page · tap to change"
                                                 r.payload.studentName.isNotBlank() -> "Page says \"${r.payload.studentName}\" · not in roster, choose"
@@ -1125,27 +1154,28 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                                     }
                                     Button(
                                         onClick = { saveSubmissionToFirestore(r) },
+                                        enabled = !saved,
                                         shape = PillShape,
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldTeal),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                                     ) {
                                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(Modifier.width(5.dp))
-                                        Text("Save", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(if (saved) "Saved" else "Save", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
 
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     r.payload.answers.forEach { a ->
-                                        val isCorrect = overrides[a.id] ?: a.correct
+                                        val isCorrect = marks[a.id] ?: a.correct
                                         val lowConf = a.confidence != "high"
                                         val changed = isCorrect != a.correct
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
                                             color = if (lowConf) WarnBg else Color(0xFFF8FAFC),
                                             border = BorderStroke(1.dp, if (lowConf) Color(0xFFF5DCB0) else Hairline),
-                                            modifier = Modifier.fillMaxWidth().clickable {
-                                                overrides = overrides + (a.id to !isCorrect)
+                                            modifier = Modifier.fillMaxWidth().clickable(enabled = !saved) {
+                                                overrides = overrides + (page to (overrides[page].orEmpty() + (a.id to !isCorrect)))
                                             }
                                         ) {
                                             Row(
@@ -1305,6 +1335,7 @@ private fun MetricTile(
 @Composable
 private fun BatchProgressCard(
     batch: List<BatchItem>,
+    overrides: Map<Int, Map<String, Boolean>>,
     selectedIndex: Int?,
     onDevice: Boolean,
     busy: Boolean,
@@ -1385,7 +1416,7 @@ private fun BatchProgressCard(
             androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(batch.size) { i ->
                     val item = batch[i]
-                    PageThumb(item, selected = item.index == selectedIndex, onClick = { onSelect(item) })
+                    PageThumb(item, overrides[item.index].orEmpty(), selected = item.index == selectedIndex, onClick = { onSelect(item) })
                 }
             }
         }
@@ -1409,7 +1440,7 @@ private fun PulsingIcon(icon: ImageVector) {
 }
 
 @Composable
-private fun PageThumb(item: BatchItem, selected: Boolean, onClick: () -> Unit) {
+private fun PageThumb(item: BatchItem, marks: Map<String, Boolean>, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     val grading = item.status == "Grading"
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "scan")
@@ -1468,7 +1499,7 @@ private fun PageThumb(item: BatchItem, selected: Boolean, onClick: () -> Unit) {
                 ) {
                     Row(Modifier.padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         Icon(if (r.engine == "on-device") Icons.Rounded.Memory else Icons.Rounded.Cloud, contentDescription = r.engine, tint = Cream, modifier = Modifier.size(11.dp))
-                        Text("${r.score}/${r.maxScore}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("${fmtScore(r.scoreWith(marks))}/${r.maxScore}", color = Color.White,fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
