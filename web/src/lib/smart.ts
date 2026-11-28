@@ -27,9 +27,10 @@ export interface FactStudent {
 
 export function reportFacts(s: FactStudent): string {
   const lines = [`${s.firstName} scored ${s.latestPct}% on the latest maths worksheet.`];
-  const strong = Object.entries(s.skillScores).filter(([k, v]) => v >= 80 && k.startsWith("M5")).sort((a, b) => b[1] - a[1])[0];
-  if (strong) lines.push(`${s.firstName} did well in ${skillName(strong[0])}.`);
   const m = s.recentMistakes[0];
+  // Never praise the same skill the report asks the child to practise.
+  const strong = Object.entries(s.skillScores).filter(([k, v]) => v >= 80 && k.startsWith("M5") && k !== m?.skillCode).sort((a, b) => b[1] - a[1])[0];
+  if (strong) lines.push(`${s.firstName} did well in ${skillName(strong[0])}.`);
   if (!m) lines.push("Every answer was right. Well done!");
   else if (m.got === "Needs revision") lines.push(`To improve: ${m.expected}`);
   else {

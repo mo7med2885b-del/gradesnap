@@ -98,9 +98,10 @@ private suspend fun word(facts: String, prompt: String, language: String, cloudM
 fun reportFacts(s: StudentSummary): String {
     val first = s.first
     val lines = mutableListOf("$first scored ${perfOf(s).latest ?: 0}% on the latest maths worksheet.")
-    val strong = s.skills.entries.filter { it.value >= 80 && it.key.startsWith("M5") }.maxByOrNull { it.value }
-    strong?.let { lines += "$first did well in ${skillName(it.key)}." }
     val m = s.mistakes.firstOrNull()
+    // Never praise the same skill the report asks the child to practise.
+    val strong = s.skills.entries.filter { it.value >= 80 && it.key.startsWith("M5") && it.key != m?.skill }.maxByOrNull { it.value }
+    strong?.let { lines += "$first did well in ${skillName(it.key)}." }
     if (m == null) {
         lines += "Every answer was right. Well done!"
     } else if (m.got == "Needs revision") {
