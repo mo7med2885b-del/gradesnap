@@ -11,10 +11,8 @@ import {
   ListChecks,
   Loader2,
   MinusCircle,
-  Plus,
   RotateCcw,
   Save,
-  Trash2,
   X,
   XCircle,
 } from "lucide-react";
@@ -26,14 +24,17 @@ import {
   type AnswerKeyQuestion,
   type EssayGradeResult,
   type GradeResult,
-  type QuestionType,
 } from "./hybridAi";
+import KeyEditor from "./KeyEditor";
+import { usableKey } from "./lib/keyShape";
 
 export interface SaveEntry {
   studentId: string;
   kind: "quiz" | "essay";
   quiz?: GradeResult;
   essay?: EssayGradeResult;
+  /** The key this page was marked with, even if the key changes before saving. */
+  key?: AnswerKeyQuestion[];
 }
 
 interface Item {
@@ -45,6 +46,7 @@ interface Item {
   finishedAt?: number;
   quiz?: GradeResult;
   essay?: EssayGradeResult;
+  key?: AnswerKeyQuestion[];
   error?: string;
   studentId?: string;
   saved?: boolean;
@@ -54,6 +56,9 @@ interface Props {
   students: Array<{ id: string; firstName: string; lastName: string }>;
   answerKey: AnswerKeyQuestion[];
   setAnswerKey: (k: AnswerKeyQuestion[]) => void;
+  approveAnswerKey: (k: AnswerKeyQuestion[]) => void;
+  resetAnswerKey?: () => void;
+  keyStatus: string;
   nanoReady: boolean;
   isSample: boolean;
   onGraded: (engine: "on-device" | "cloud") => void;
@@ -82,7 +87,7 @@ function friendlyError(msg: string): string {
   return msg.length > 110 ? `${msg.slice(0, 110)}…` : msg;
 }
 
-export default function GradeWorkspace({ students, answerKey, setAnswerKey, nanoReady, isSample, onGraded, onSave }: Props) {
+export default function GradeWorkspace({ students, answerKey, setAnswerKey, approveAnswerKey, resetAnswerKey, keyStatus, nanoReady, isSample, onGraded, onSave }: Props) {
   const [kind, setKind] = useState<"quiz" | "essay">("quiz");
   const [engine, setEngine] = useState<"auto" | "cloud">("auto");
   const [items, setItems] = useState<Item[]>([]);
@@ -126,10 +131,12 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
         onGraded("cloud");
       } else {
         const roster = cfg.students.map((s) => `${s.firstName} ${s.lastName}`.trim());
+        const key = usableKey(cfg.answerKey);
+        if (key.length === 0) throw new Error("The answer key is empty. Add an answer first.");
         const quiz = await withRetry(() =>
-          gradeWorksheetPhoto(it.file, cfg.engine === "cloud" ? InferenceMode.ONLY_IN_CLOUD : InferenceMode.PREFER_ON_DEVICE, cfg.answerKey, undefined, roster)
+          gradeWorksheetPhoto(it.file, cfg.engine === "cloud" ? InferenceMode.ONLY_IN_CLOUD : InferenceMode.PREFER_ON_DEVICE, key, undefined, roster)
         );
-        patch(id, { status: "done", finishedAt: Date.now(), quiz, studentId: matchStudent(quiz.payload.studentName, cfg.students) });
+        patch(id, { status: "done", finishedAt: Date.now(), quiz, key, studentId: matchStudent(quiz.payload.studentName, cfg.students) });
         onGraded(quiz.engine);
       }
     } catch (e) {
@@ -205,7 +212,7 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
   const missing = savable.length - ready.length;
 
   function save() {
-    const entries: SaveEntry[] = ready.map((i) => ({ studentId: i.studentId!, kind: i.quiz ? "quiz" : "essay", quiz: i.quiz, essay: i.essay }));
+    const entries: SaveEntry[] = ready.map((i) => ({ studentId: i.studentId!, kind: i.quiz ? "quiz" : "essay", quiz: i.quiz, essay: i.essay, key: i.key }));
     onSave(entries);
     const ids = new Set(ready.map((i) => i.id));
     setItems((prev) => prev.map((i) => (ids.has(i.id) ? { ...i, saved: true } : i)));
@@ -239,7 +246,10 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, nano
         )}
       </div>
 
-      {kind === "quiz" && showKey && <KeyEditor answerKey={answerKey} setAnswerKey={setAnswerKey} />}
+      {/* Kept mounted so an unapproved AI draft is not lost when the panel is closed */}
+      <div hidden={!(kind === "quiz" && showKey)}>
+        <KeyEditor answerKey={answerKey} status={keyStatus} onChange={setAnswerKey} onApprove={approveAnswerKey} onReset={resetAnswerKey} />
+      </div>
 
       <input
         ref={inputRef}
@@ -403,37 +413,6 @@ function Detail({ item, name }: { item: Item; name?: string }) {
           <div key={`x${i}`} className="answer-row"><span><strong>{x.label || "Extra"}</strong> · {x.studentAnswer || "blank"}</span><span className="card-desc">not in key</span></div>
         ))}
       </div>
-    </div>
-  );
-}
-
-function KeyEditor({ answerKey, setAnswerKey }: { answerKey: AnswerKeyQuestion[]; setAnswerKey: (k: AnswerKeyQuestion[]) => void }) {
-  const set = (i: number, p: Partial<AnswerKeyQuestion>) => setAnswerKey(answerKey.map((q, idx) => (idx === i ? { ...q, ...p } : q)));
-  return (
-    <div className="card gw-key">
-      <div className="card-header">
-        <strong>Answer key</strong>
-        <button
-          className="btn btn-secondary"
-          onClick={() => setAnswerKey([...answerKey, { id: String(answerKey.length + 1), prompt: "", correctAnswer: "", points: 1, skillCode: "GEN", type: "exact" }])}
-        >
-          <Plus size={14} /> Question
-        </button>
-      </div>
-      {answerKey.map((q, i) => (
-        <div key={i} className="gw-key-row">
-          <input className="select" value={q.id} onChange={(e) => set(i, { id: e.target.value })} aria-label="Question number" />
-          <input className="select" value={q.correctAnswer} onChange={(e) => set(i, { correctAnswer: e.target.value })} placeholder={q.type === "open" ? "Model answer" : q.type === "rating" ? "Scale, e.g. 1-5" : "Answer"} aria-label="Answer" />
-          <select className="select" value={q.type ?? "exact"} onChange={(e) => set(i, { type: e.target.value as QuestionType })} aria-label="Type">
-            <option value="exact">Short answer</option>
-            <option value="choice">Multiple choice</option>
-            <option value="rating">Rating</option>
-            <option value="open">Open answer</option>
-          </select>
-          <input className="select" value={q.skillCode} onChange={(e) => set(i, { skillCode: e.target.value })} placeholder="Skill" aria-label="Skill" />
-          <button className="btn btn-secondary gw-del" onClick={() => setAnswerKey(answerKey.filter((_, idx) => idx !== i))} aria-label="Remove question"><Trash2 size={14} /></button>
-        </div>
-      ))}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
 } from "firebase/ai";
 import { getCachedRuntimeConfig, getFirebaseServices, useBackupCloudModel } from "./firebase";
 import sampleData from "../../shared/sample-class/sample-assignment.json";
+import { normalizeKey } from "./lib/keyShape";
 
 /** exact = number/word/fraction · choice = multiple choice letter · rating = scale, not graded · open = free text, judged in cloud */
 export type QuestionType = "exact" | "choice" | "rating" | "open";
@@ -476,6 +477,53 @@ export async function gradeWorksheetPhoto(
     escalation,
     extraItems: cloudRead.extraItems?.filter((x) => x.label || x.studentAnswer),
   };
+}
+
+const keyDraftSchema = Schema.object({
+  properties: {
+    questions: Schema.array({
+      items: Schema.object({
+        properties: {
+          id: Schema.string(),
+          prompt: Schema.string(),
+          correctAnswer: Schema.string(),
+          type: Schema.enumString({ enum: ["exact", "choice", "rating", "open"] }),
+          skillCode: Schema.string(),
+        },
+      }),
+    }),
+  },
+});
+
+/** Drafts an answer key from photos of a blank worksheet. The teacher must check and approve it before it is used. */
+export async function draftAnswerKey(files: File[], cloudModel?: string): Promise<AnswerKeyQuestion[]> {
+  const { ai } = getFirebaseServices();
+  const model = getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_IN_CLOUD,
+    inCloudParams: {
+      model: cloudModel || getCachedRuntimeConfig().cloudModel,
+      generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: keyDraftSchema },
+    },
+  });
+  const prompt = [
+    "You prepare the answer key of a worksheet for a teacher, from the photo(s) of the worksheet.",
+    "List every question in page order. id = the printed question number. prompt = the printed question.",
+    "Solve each question yourself. Ignore any handwriting or filled-in answers on the page.",
+    "correctAnswer = the final answer only, no working. Simplify fractions (like 3/4). For multiple choice give only the letter. For open questions give a short model answer.",
+    "type: exact (number, word, fraction), choice (multiple choice), open (sentence answer), rating (opinion scale, leave correctAnswer empty).",
+    "skillCode: M5.MUL, M5.DIV, M5.FRC or M5.DEC when it fits, otherwise a topic name of one or two words.",
+    "If you cannot read a question or cannot answer it for sure, leave correctAnswer empty. Never invent questions.",
+  ].join("\n");
+  const images = await Promise.all(
+    files.slice(0, 4).map(async (f) => {
+      const r = await resizeImageToBase64(f, 1600);
+      return { type: "inlineData" as const, inlineData: { mimeType: r.mimeType, data: r.data } };
+    })
+  );
+  const result = await model.generateContent([prompt, ...images]);
+  const questions = normalizeKey((JSON.parse(result.response.text()) as { questions?: unknown }).questions);
+  if (questions.length === 0) throw new Error("No questions found in this photo.");
+  return questions;
 }
 
 const essayGradeSchema = Schema.object({

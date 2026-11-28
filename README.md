@@ -41,7 +41,7 @@ Teachers with large classes spend evenings grading handwritten worksheets by han
 
 1. **Batch-capture worksheets** from the phone camera, photo library, or browser drag-and-drop (plus a printable worksheet template).
 2. **Transcribe on-device first (`PREFER_ON_DEVICE`)** with Gemini Nano, showing an honest engine badge (`On-device` vs `Cloud`) and live elapsed timer on every run.
-3. **Score deterministically in app code** against an editable answer key supporting four item types (`exact`, `choice`, `rating`, `open`), or grade full paragraphs in **Essay mode** (`ONLY_IN_CLOUD`).
+3. **Mark against a key the teacher approves**: type the answers, or add a photo of a blank worksheet and let Cloud Gemini draft them. The draft is used only after the teacher approves it, and a signed-in class keeps the key in Firestore (web and Android). App code computes every score for four item types (`exact`, `choice`, `rating`, `open`); full paragraphs go to **Essay mode** (`ONLY_IN_CLOUD`).
 4. **Keep the teacher in charge**: inspect the original worksheet photo next to every extracted answer, review low-confidence flags, and flip any mark in one tap (`Changed by you`).
 5. **Write grounded parent reports automatically**: choosing a student or language writes the note immediately (Nano first for supported languages, Cloud fallback otherwise, rejecting any draft that alters a number), then generates a **Cloud Gemini TTS voice note** and an unguessable **parent share link**.
 6. **Plan tomorrow's lesson**: app code tallies exact class mistakes and students below 70%, and the model rewrites those verified facts into a friendly two-sentence reteach plan.
@@ -66,6 +66,7 @@ flowchart LR
 | Read a standard worksheet (up to 20 items on Android / 15 on Web) | `PREFER_ON_DEVICE` (Gemini Nano) | High-frequency (~60 pages/night), $0 inference cost, works in airplane mode, and worksheet photos stay on the device |
 | Re-read an unclear worksheet (`>=2` blank or low-confidence items) | Automatic `ONLY_IN_CLOUD` escalation | Gives messy handwriting a stronger visual pass instead of failing silently |
 | Open-ended questions and Essay mode | `ONLY_IN_CLOUD` | Requires rubric judgement and written feedback beyond short transcription |
+| Draft an answer key from a blank worksheet | `ONLY_IN_CLOUD`, then teacher approval | One call per worksheet; every page is then marked against the same approved answers |
 | Arithmetic scoring, fraction/choice normalization, student matching | **Deterministic app code** | Small models should never add points or guess math |
 | Self-writing parent report (`English`, `Spanish`, `French`, `Arabic`, `Hindi` on Android; `English`, `Spanish` on Chrome) | `ONLY_ON_DEVICE` -> number-grounding check -> `ONLY_IN_CLOUD` fallback | Fast and free locally; if a language isn't supported locally or any score/question number is dropped, Cloud Gemini takes over |
 | Class summary (`What to reteach`) | **Counted in code** + worded via `ONLY_ON_DEVICE` / `ONLY_IN_CLOUD` | Mistakes and struggling students are counted exactly in code; the model only words the two-sentence plan |
@@ -95,8 +96,8 @@ private fun buildModel(mode: InferenceMode, option: OnDeviceModelOption = modelO
 | Service | How GradeSnap uses it |
 |---|---|
 | **Firebase AI Logic (Hybrid SDK)** | `PREFER_ON_DEVICE`, `ONLY_ON_DEVICE`, and `ONLY_IN_CLOUD` across Android (`firebase-ai` + `firebase-ai-ondevice`) and Web (`firebase/ai`), including multimodal image input, JSON schemas, and `ResponseModality.AUDIO` TTS |
-| **Firebase App Check** | Protects AI Logic and Firestore calls on both platforms (Play Integrity in Android release, reCAPTCHA v3 on Web, debug provider supported for local/judge testing) |
-| **Firebase Remote Config** | Live control over `grading_inference_mode`, `cloud_model`, `tts_model`, `daily_cloud_grading_cap`, `low_confidence_threshold`, and `report_max_words` without republishing |
+| **Firebase App Check** | Set up on both platforms for AI Logic and Firestore calls (debug provider for local and test builds; Play Integrity in Android release builds) |
+| **Firebase Remote Config** | Changes the cloud model (`cloud_model`) and voice model (`tts_model`) on both platforms, and the web report length (`report_max_words`), without republishing |
 | **Cloud Firestore** | Persistent local cache (`persistentLocalCache` on Web + offline persistence on Android) syncing classes, rosters, submissions, and non-listable `sharedReports` between phone and laptop |
 | **Firebase Authentication** | Instant anonymous session for the 60-second sample class, plus Google and Email/Password sign-in sharing the same teacher class across Android and Web |
 | **Firebase Hosting** | Serves the React web workspace, printable worksheet template, and public `?report=<token>` parent pages |
@@ -106,7 +107,7 @@ private fun buildModel(mode: InferenceMode, option: OnDeviceModelOption = modelO
 - **Android + Web parity** backed by one Firestore class and shared prompt/schema design
 - **Batch grading queue** with live per-page status, elapsed timer, and one-tap retry on failed pages
 - **Original photo + marks view** with one-tap teacher override (`Changed by you` badge)
-- **Editable answer key** with four item types (`exact`, `choice`, `rating`, `open`) + printable HTML sheet
+- **Saved answer key**, typed or drafted by AI and approved by the teacher, with four item types (`exact`, `choice`, `rating`, `open`) + printable HTML sheet
 - **Essay / open-ended grading mode** with optional teacher rubric, strengths, improvements, and grammar fixes
 - **Self-writing hybrid parent report** with strict number-grounding verification, **Cloud TTS voice note**, and **1-click share link**
 - **Hybrid class summary** combining exact code-counted mistakes with a model-worded 10-minute reteach plan

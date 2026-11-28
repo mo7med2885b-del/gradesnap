@@ -382,6 +382,11 @@ body {
 .gw-line { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .gw-detail { gap: 12px; }
 .gw-key { gap: 10px; }
+.gw-key-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gw-approve { justify-content: flex-end; }
+.gw-draft { background: var(--warn-bg); border-radius: 12px; padding: 10px 14px; font-size: 13px; }
+.gw-key-prompt { margin: 0 0 4px 64px; }
+.gw-key-row.need .gw-key-answer { border-color: #b45309; background: var(--warn-bg); }
 .gw-key-row { display: grid; grid-template-columns: 56px 1fr 150px 96px 40px; gap: 8px; align-items: center; }
 .gw-key-row .select { width: 100%; min-width: 0; }
 .gw-del { padding: 0; width: 40px; }

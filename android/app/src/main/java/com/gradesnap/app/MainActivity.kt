@@ -152,14 +152,18 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
     var keySheet by remember { mutableStateOf(false) }
     val printCtx = androidx.compose.ui.platform.LocalContext.current
     var rubric by remember { mutableStateOf("") }
-    var answerKey by remember { mutableStateOf(listOf<KeyItem>()) }
     var essays by remember { mutableStateOf<List<Pair<EssayResult?, String?>>>(emptyList()) }
     var essayPick by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var essaySaved by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var batchUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var cloudModel by remember { mutableStateOf("gemini-3.5-flash-lite") }
     val grader = remember(cloudModel) { HybridGrader(cloudModelName = cloudModel) }
-    LaunchedEffect(grader) { if (answerKey.isEmpty()) answerKey = grader.defaultKey }
+    // The approved key (null = the built-in Quiz 1 key). An AI draft waits in keyDraft until approved.
+    var savedKey by remember { mutableStateOf<SavedKey?>(null) }
+    val answerKey = savedKey?.items ?: grader.defaultKey
+    var keyDraft by remember { mutableStateOf<List<KeyItem>?>(null) }
+    var keyDrafting by remember { mutableStateOf(false) }
+    var keyError by remember { mutableStateOf<String?>(null) }
 
     var nanoStatus by remember { mutableStateOf("Checking...") }
     var nanoPromptDismissed by remember { mutableStateOf(false) }
@@ -195,10 +199,26 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             }?.sortedBy { it.firstName.lowercase() } ?: emptyList()
         }
         val r3 = cls?.collection("reports")?.addSnapshotListener { snap, _ -> reports = snap?.documents?.map { it.data ?: emptyMap() } ?: emptyList() }
-        onDispose { r1?.remove(); r2?.remove(); r3?.remove() }
+        var firstKey = true
+        val r4 = cls?.collection("answerKey")?.document("current")?.addSnapshotListener { snap, _ ->
+            // Skip echoes of this phone's own typing, so the cursor never jumps.
+            if (snap == null || (!firstKey && snap.metadata.hasPendingWrites())) return@addSnapshotListener
+            firstKey = false
+            val list = snap.get("questions") as? List<*>
+            savedKey = list?.let { SavedKey(keyFromList(it.filterIsInstance<Map<*, *>>()), snap.getString("source") ?: "teacher") }
+        }
+        onDispose { r1?.remove(); r2?.remove(); r3?.remove(); r4?.remove() }
     }
     val derivedRoster = remember(baseStudents, subs) { buildRoster(baseStudents, subs) }
     val roster = if (classData != null) derivedRoster else sampleRoster
+
+    fun storeKey(items: List<KeyItem>, source: String) {
+        val next = SavedKey(items, source)
+        savedKey = next
+        val classId = classData?.profile?.classId ?: return
+        Firebase.firestore.collection("classes").document(classId).collection("answerKey").document("current")
+            .set(keyToMap(next)).addOnFailureListener { keyError = "Could not save the key: ${it.message}" }
+    }
 
     var studentDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<StudentSummary?>(null) }
@@ -317,7 +337,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             overrides = emptyMap()
             selectedBatchIndex = null
             assignedStudent = assignedStudent - (-1)
-            runCatching { grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly, roster = roster.map { it.name }) }
+            runCatching { grader.gradeBitmap(bmp, key = usableKey(answerKey), forceCloud = cloudOnly, roster = roster.map { it.name }) }
                 .onSuccess { res ->
                     result = res
                     if (res.engine == "on-device") onDeviceCount++ else cloudCount++
@@ -339,7 +359,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
             updateBatch(i) { it.copy(status = "Grading", error = null, startedAt = System.currentTimeMillis()) }
             runCatching {
                 val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
-                grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly, roster = roster.map { it.name })
+                grader.gradeBitmap(bmp, key = usableKey(answerKey), forceCloud = cloudOnly, roster = roster.map { it.name })
             }.onSuccess { res ->
                 if (res.engine == "on-device") onDeviceCount++ else cloudCount++
                 updateBatch(i) { it.copy(status = "Done", result = res) }
@@ -419,7 +439,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                         updateBatch(i) { it.copy(status = "Grading", startedAt = System.currentTimeMillis()) }
                         runCatching {
                             val bmp = withContext(Dispatchers.IO) { decodeUri(uri) }
-                            grader.gradeBitmap(bmp, key = answerKey.ifEmpty { grader.defaultKey }.filter { it.answer.isNotBlank() }, forceCloud = cloudOnly, roster = roster.map { it.name })
+                            grader.gradeBitmap(bmp, key = usableKey(answerKey), forceCloud = cloudOnly, roster = roster.map { it.name })
                         }.onSuccess { res ->
                             if (res.engine == "on-device") onDeviceCount++ else cloudCount++
                             updateBatch(i) { it.copy(status = "Done", result = res) }
@@ -469,6 +489,36 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
         ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> -> gradeMany(uris) }
 
+    /** Turns photos of a blank worksheet into a draft key for the teacher to check. */
+    fun draftKeyFrom(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        keyDrafting = true
+        keyError = null
+        scope.launch {
+            runCatching {
+                val pages = withContext(Dispatchers.IO) { uris.take(4).map { decodeUri(it) } }
+                draftAnswerKey(pages, cloudModel)
+            }.onSuccess { keyDraft = it }
+                .onFailure { keyError = "Could not draft the key: ${it.message ?: it}" }
+            keyDrafting = false
+        }
+    }
+    var keyPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    val keyCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = keyPhotoUri
+        if (saved && uri != null) draftKeyFrom(listOf(uri))
+    }
+    fun startKeyCamera() {
+        val dir = File(ctx.cacheDir, "captures").apply { mkdirs() }
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", File(dir, "key_${System.currentTimeMillis()}.jpg"))
+        keyPhotoUri = uri
+        keyCameraLauncher.launch(uri)
+    }
+    val keyPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startKeyCamera() else keyError = "Camera permission is required to snap the worksheet."
+    }
+    val keyGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> -> draftKeyFrom(uris) }
+
     /** Returns false (and shows why) when the page has no student yet. */
     fun saveSubmissionToFirestore(
         r: GradeResult,
@@ -482,7 +532,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
         }
         scope.launch {
             val uid = Firebase.auth.currentUser?.uid ?: "guest"
-            val keyById = answerKey.ifEmpty { grader.defaultKey }.associateBy { it.id }
+            val keyById = answerKey.associateBy { it.id }
             val finalAnswers = r.payload.answers.map { a ->
                 val corr = answerOverrides[a.id] ?: a.correct
                 mapOf(
@@ -567,7 +617,7 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                 sheetResult.payload.answers.forEach { a0 ->
                     val mark = if (sheetItem.index == selectedBatchIndex) overrides[a0.id] ?: a0.correct else a0.correct
                     val a = a0.copy(correct = mark)
-                    val exp = answerKey.ifEmpty { grader.defaultKey }.firstOrNull { it.id == a.id }?.answer
+                    val exp = answerKey.firstOrNull { it.id == a.id }?.answer
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (a.correct) EmeraldSoft else WarnBg).padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -807,7 +857,20 @@ private fun GradeSnapAppScreen(classData: TeacherClass?, onSignOut: () -> Unit) 
                     ) {
                     val compact = essayMode && essays.isNotEmpty()
                     if (!compact) Text("Grade Papers", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
-                    if (keySheet) AnswerKeySheet(answerKey, { answerKey = it }, { keySheet = false })
+                    if (keySheet) AnswerKeySheet(
+                        key = keyDraft ?: answerKey,
+                        status = savedKey?.let { (if (it.source == "ai") "AI draft you approved" else "Your key") + if (classData != null) ", saved to your class" else ", kept until the app closes" } ?: "Using the sample Quiz 1 key",
+                        isDraft = keyDraft != null, drafting = keyDrafting, error = keyError,
+                        onChange = { if (keyDraft != null) keyDraft = it else storeKey(it, savedKey?.source ?: "teacher") },
+                        onSnap = {
+                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startKeyCamera()
+                            else keyPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        },
+                        onPick = { keyGalleryLauncher.launch("image/*") },
+                        onApprove = { keyDraft?.let { storeKey(it, "ai") }; keyDraft = null },
+                        onDiscard = { keyDraft = null },
+                        onDismiss = { keySheet = false }
+                    )
                     Surface(shape = CardShape, color = Frame, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             if (!compact) Column {
@@ -1468,3 +1531,7 @@ private fun NavIconBtn(icon: ImageVector, selected: Boolean, onClick: () -> Unit
         )
     }
 }
+
+/** Questions that can be marked. Fails loudly instead of silently marking against another key. */
+private fun usableKey(key: List<KeyItem>): List<KeyItem> =
+    key.filter { it.type == "rating" || it.answer.isNotBlank() }.ifEmpty { error("The answer key is empty. Add an answer first.") }

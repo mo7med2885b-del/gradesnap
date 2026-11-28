@@ -59,6 +59,7 @@ import {
   type Submission,
 } from "./lib/data";
 import sampleData from "../../shared/sample-class/sample-assignment.json";
+import { loadLocalKey, saveAnswerKey, storeLocalKey, subscribeAnswerKey, type SavedKey } from "./lib/answerKey";
 import type { TeacherClass } from "./onboarding/teacherProfile";
 
 type TabId = "overview" | "grade" | "students" | "reports" | "summary";
@@ -125,7 +126,8 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   });
   const [nanoDownloadErr, setNanoDownloadErr] = useState<string | null>(null);
   const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfig | null>(null);
-  const [answerKey, setAnswerKey] = useState<AnswerKeyQuestion[]>(sampleData.assignment.questions as AnswerKeyQuestion[]);
+  const [savedKey, setSavedKey] = useState<SavedKey | null>(() => (classData ? null : loadLocalKey()));
+  const answerKey = savedKey?.questions ?? (sampleData.assignment.questions as AnswerKeyQuestion[]);
   const [onDeviceCount, setOnDeviceCount] = useState(0);
   const [cloudCount, setCloudCount] = useState(0);
 
@@ -165,7 +167,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   const classId = classData?.profile.classId;
   useEffect(() => {
     if (!classId || sharedToken) return;
-    const stops = [subscribeSubmissions(classId, setSubs), subscribeStudents(classId, setLiveRoster), subscribeReports(classId, setLiveReports)];
+    const stops = [subscribeSubmissions(classId, setSubs), subscribeStudents(classId, setLiveRoster), subscribeReports(classId, setLiveReports), subscribeAnswerKey(classId, setSavedKey, onErr)];
     return () => stops.forEach((s) => s());
   }, [classId, sharedToken]);
 
@@ -184,6 +186,17 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classId, liveRoster]);
+
+  function storeKey(questions: AnswerKeyQuestion[], source: SavedKey["source"]) {
+    const next: SavedKey = { questions, source, updatedAt: Date.now() };
+    setSavedKey(next);
+    if (classId) saveAnswerKey(classId, next, onErr);
+    else storeLocalKey(next);
+  }
+
+  const keyStatus = !savedKey
+    ? "Using the sample Quiz 1 key"
+    : `${savedKey.source === "ai" ? "AI draft you approved" : "Your key"}, saved ${classId ? "to your class" : "in this browser"}`;
 
   function onSaveStudent(s: RosterEntry, another: boolean) {
     if (classId) saveStudent(classId, s, onErr);
@@ -253,7 +266,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
           gradedAt: now,
           source: "web",
           answers: graded.map((a) => {
-            const key = answerKey.find((k) => k.id === a.id);
+            const key = (e.key ?? answerKey).find((k) => k.id === a.id);
             return { id: a.id, studentAnswer: a.studentAnswer, correct: a.correct, confidence: a.confidence, skillCode: key?.skillCode || "GEN", expected: key?.correctAnswer ?? "" };
           }),
         };
@@ -572,7 +585,10 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
             <GradeWorkspace
               students={students}
               answerKey={answerKey}
-              setAnswerKey={setAnswerKey}
+              setAnswerKey={(k) => storeKey(k, savedKey?.source ?? "teacher")}
+              approveAnswerKey={(k) => storeKey(k, "ai")}
+              resetAnswerKey={!classId && savedKey ? () => { setSavedKey(null); storeLocalKey(null); } : undefined}
+              keyStatus={keyStatus}
               nanoReady={nanoState === "available"}
               isSample={isSample}
               onGraded={(eng) => (eng === "on-device" ? setOnDeviceCount((c) => c + 1) : setCloudCount((c) => c + 1))}

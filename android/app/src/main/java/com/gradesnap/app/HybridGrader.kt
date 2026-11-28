@@ -49,7 +49,7 @@ data class GradeResult(
     val escalation: String? = null
 )
 
-data class KeyItem(val id: String, val answer: String, val points: Int = 1, val skill: String = "GEN", val type: String = "exact")
+data class KeyItem(val id: String, val answer: String, val points: Int = 1, val skill: String = "GEN", val type: String = "exact", val prompt: String = "")
 
 private const val ON_DEVICE_MAX_QUESTIONS = 20
 
