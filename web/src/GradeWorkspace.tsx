@@ -186,6 +186,18 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, appr
     addFiles(files);
   }
 
+  /** The teacher has the last word: flip one mark and recount, before the page is saved. */
+  function flipMark(itemId: string, answerId: string) {
+    const it = itemsRef.current.find((i) => i.id === itemId);
+    if (!it?.quiz || it.saved) return;
+    const points = it.key?.find((k) => k.id === answerId)?.points ?? 1;
+    const answers = it.quiz.payload.answers.map((a) =>
+      a.id === answerId ? { ...a, correct: !a.correct, awardedPoints: a.correct ? 0 : points, changed: !a.changed } : a
+    );
+    const score = answers.reduce((sum, a) => sum + (a.awardedPoints ?? 0), 0);
+    patch(itemId, { quiz: { ...it.quiz, score, payload: { ...it.quiz.payload, answers } } });
+  }
+
   function retry(id: string) {
     itemsRef.current = itemsRef.current.map((i) => (i.id === id ? { ...i, status: "queued" as const } : i));
     patch(id, { status: "queued", error: undefined, quiz: undefined, essay: undefined });
@@ -345,7 +357,7 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, appr
             })}
           </div>
 
-          {open && <Detail item={open} name={open.studentId ? nameOf.get(open.studentId) : undefined} />}
+          {open && <Detail item={open} name={open.studentId ? nameOf.get(open.studentId) : undefined} onFlip={(a) => flipMark(open.id, a)} />}
 
           <div className="gw-save">
             <span className="card-desc">{missing > 0 ? `${missing} ${missing === 1 ? "page needs" : "pages need"} a student` : ""}</span>
@@ -360,7 +372,7 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, appr
   );
 }
 
-function Detail({ item, name }: { item: Item; name?: string }) {
+function Detail({ item, name, onFlip }: { item: Item; name?: string; onFlip: (answerId: string) => void }) {
   if (item.essay) {
     const e = item.essay;
     return (
@@ -400,13 +412,13 @@ function Detail({ item, name }: { item: Item; name?: string }) {
           const low = a.confidence !== "high";
           const partial = a.type === "open" && !a.correct && (a.awardedPoints ?? 0) > 0;
           return (
-            <div key={a.id} className={`answer-row ${low ? "low-conf" : ""}`}>
-              <span><strong>{a.id}</strong> · {a.studentAnswer || "blank"}{a.feedback ? <span className="card-desc"> · {a.feedback}</span> : null}</span>
+            <button type="button" key={a.id} className={`answer-row answer-flip ${low ? "low-conf" : ""}`} disabled={item.saved || a.graded === false} onClick={() => onFlip(a.id)} title="Tap to change this mark">
+              <span><strong>{a.id}</strong> · {a.studentAnswer || "blank"}{a.feedback ? <span className="card-desc"> · {a.feedback}</span> : null}{a.changed ? <span className="card-desc"> · changed by you</span> : null}</span>
               <span className="answer-meta">
                 {low && <AlertTriangle size={14} color="#8a4b08" />}
                 {a.graded === false ? <MinusCircle size={16} color="#6b7280" /> : a.correct ? <CheckCircle2 size={16} color="#0d7a5f" /> : partial ? <MinusCircle size={16} color="#b45309" /> : <XCircle size={16} color="#dc2626" />}
               </span>
-            </div>
+            </button>
           );
         })}
         {q.extraItems?.map((x, i) => (

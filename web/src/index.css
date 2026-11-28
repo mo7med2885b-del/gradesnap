@@ -381,6 +381,8 @@ body {
 .gw-toast { position: fixed; right: 36px; bottom: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px; background: var(--frame); color: #fff; border-radius: 999px; box-shadow: 0 10px 30px rgba(0,0,0,.25); font-weight: 600; z-index: 20; }
 .gw-line { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .gw-detail { gap: 12px; }
+.answer-flip { width: 100%; border: 0; font-family: inherit; color: inherit; text-align: left; cursor: pointer; }
+.answer-flip:disabled { cursor: default; }
 .gw-key { gap: 10px; }
 .gw-key-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .gw-approve { justify-content: flex-end; }

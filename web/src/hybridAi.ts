@@ -24,6 +24,8 @@ export interface GradedAnswer {
   graded?: boolean;
   awardedPoints?: number;
   feedback?: string;
+  /** The teacher flipped this mark. */
+  changed?: boolean;
 }
 
 export interface GradePagePayload {
