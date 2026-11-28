@@ -126,6 +126,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   });
   const [nanoDownloadErr, setNanoDownloadErr] = useState<string | null>(null);
   const [savedKey, setSavedKey] = useState<SavedKey | null>(() => (classData ? null : loadLocalKey()));
+  const [keyReady, setKeyReady] = useState(!classData);
   const answerKey = savedKey?.questions ?? (sampleData.assignment.questions as AnswerKeyQuestion[]);
   const [onDeviceCount, setOnDeviceCount] = useState(0);
   const [cloudCount, setCloudCount] = useState(0);
@@ -166,7 +167,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   const classId = classData?.profile.classId;
   useEffect(() => {
     if (!classId || sharedToken) return;
-    const stops = [subscribeSubmissions(classId, setSubs), subscribeStudents(classId, setLiveRoster), subscribeReports(classId, setLiveReports), subscribeAnswerKey(classId, setSavedKey, onErr)];
+    const stops = [subscribeSubmissions(classId, setSubs), subscribeStudents(classId, setLiveRoster), subscribeReports(classId, setLiveReports), subscribeAnswerKey(classId, (k) => { setSavedKey(k); setKeyReady(true); }, onErr)];
     return () => stops.forEach((s) => s());
   }, [classId, sharedToken]);
 
@@ -187,6 +188,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
   }, [classId, liveRoster]);
 
   function storeKey(questions: AnswerKeyQuestion[], source: SavedKey["source"]) {
+    if (!keyReady) return;
     const next: SavedKey = { questions, source, updatedAt: Date.now() };
     setSavedKey(next);
     if (classId) saveAnswerKey(classId, next, onErr);
@@ -588,6 +590,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
               approveAnswerKey={(k) => storeKey(k, "ai")}
               resetAnswerKey={!classId && savedKey ? () => { setSavedKey(null); storeLocalKey(null); } : undefined}
               keyStatus={keyStatus}
+              keyReady={keyReady}
               nanoReady={nanoState === "available"}
               isSample={isSample}
               onGraded={(eng) => (eng === "on-device" ? setOnDeviceCount((c) => c + 1) : setCloudCount((c) => c + 1))}

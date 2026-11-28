@@ -23,7 +23,10 @@ function parse(data: unknown): SavedKey | null {
   return { questions: normalizeKey(d.questions), source: d.source === "ai" ? "ai" : "teacher", updatedAt: Number(d.updatedAt) || 0 };
 }
 
+let ownWrite = 0;
+
 export function saveAnswerKey(classId: string, key: SavedKey, onError: (e: unknown) => void) {
+  ownWrite = key.updatedAt;
   // Not awaited on purpose: offline writes queue locally and sync later.
   void setDoc(ref(classId), key).catch(onError);
 }
@@ -32,11 +35,16 @@ export function subscribeAnswerKey(classId: string, cb: (key: SavedKey | null) =
   let first = true;
   return onSnapshot(
     ref(classId),
+    // Metadata changes are needed to learn when the server confirms that no key exists.
+    { includeMetadataChanges: true },
     (snap) => {
+      // An empty cache is not an answer while we are online: wait for the server.
+      if (!snap.exists() && snap.metadata.fromCache && navigator.onLine) return;
+      const key = parse(snap.data());
       // Skip echoes of this tab's own typing, so the cursor never jumps.
-      if (!first && snap.metadata.hasPendingWrites) return;
+      if (!first && (snap.metadata.hasPendingWrites || key?.updatedAt === ownWrite)) return;
       first = false;
-      cb(parse(snap.data()));
+      cb(key);
     },
     onError
   );

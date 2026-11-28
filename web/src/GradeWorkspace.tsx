@@ -59,6 +59,8 @@ interface Props {
   approveAnswerKey: (k: AnswerKeyQuestion[]) => void;
   resetAnswerKey?: () => void;
   keyStatus: string;
+  /** False until a signed-in class has loaded its saved key. */
+  keyReady: boolean;
   nanoReady: boolean;
   isSample: boolean;
   onGraded: (engine: "on-device" | "cloud") => void;
@@ -87,7 +89,7 @@ function friendlyError(msg: string): string {
   return msg.length > 110 ? `${msg.slice(0, 110)}…` : msg;
 }
 
-export default function GradeWorkspace({ students, answerKey, setAnswerKey, approveAnswerKey, resetAnswerKey, keyStatus, nanoReady, isSample, onGraded, onSave }: Props) {
+export default function GradeWorkspace({ students, answerKey, setAnswerKey, approveAnswerKey, resetAnswerKey, keyStatus, keyReady, nanoReady, isSample, onGraded, onSave }: Props) {
   const [kind, setKind] = useState<"quiz" | "essay">("quiz");
   const [engine, setEngine] = useState<"auto" | "cloud">("auto");
   const [items, setItems] = useState<Item[]>([]);
@@ -104,8 +106,8 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, appr
   const runningRef = useRef(0);
   const itemsRef = useRef<Item[]>([]);
   itemsRef.current = items;
-  const cfgRef = useRef({ kind, engine, nanoReady, answerKey, rubric, students });
-  cfgRef.current = { kind, engine, nanoReady, answerKey, rubric, students };
+  const cfgRef = useRef({ kind, engine, nanoReady, answerKey, keyReady, rubric, students });
+  cfgRef.current = { kind, engine, nanoReady, answerKey, keyReady, rubric, students };
 
   const patch = (id: string, p: Partial<Item>) => setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...p } : it)));
 
@@ -131,6 +133,7 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, appr
         onGraded("cloud");
       } else {
         const roster = cfg.students.map((s) => `${s.firstName} ${s.lastName}`.trim());
+        if (!cfg.keyReady) throw new Error("Still loading your answer key. Retry in a moment.");
         const key = usableKey(cfg.answerKey);
         if (key.length === 0) throw new Error("The answer key is empty. Add an answer first.");
         const quiz = await withRetry(() =>
@@ -191,9 +194,12 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, appr
     const it = itemsRef.current.find((i) => i.id === itemId);
     if (!it?.quiz || it.saved) return;
     const points = it.key?.find((k) => k.id === answerId)?.points ?? 1;
-    const answers = it.quiz.payload.answers.map((a) =>
-      a.id === answerId ? { ...a, correct: !a.correct, awardedPoints: a.correct ? 0 : points, changed: !a.changed } : a
-    );
+    const answers = it.quiz.payload.answers.map((a) => {
+      if (a.id !== answerId) return a;
+      if (a.original) return { ...a, ...a.original, changed: false, original: undefined };
+      const original = { correct: a.correct, awardedPoints: a.awardedPoints ?? 0 };
+      return { ...a, correct: !a.correct, awardedPoints: a.correct ? 0 : points, changed: true, original };
+    });
     const score = answers.reduce((sum, a) => sum + (a.awardedPoints ?? 0), 0);
     patch(itemId, { quiz: { ...it.quiz, score, payload: { ...it.quiz.payload, answers } } });
   }
@@ -260,7 +266,11 @@ export default function GradeWorkspace({ students, answerKey, setAnswerKey, appr
 
       {/* Kept mounted so an unapproved AI draft is not lost when the panel is closed */}
       <div hidden={!(kind === "quiz" && showKey)}>
-        <KeyEditor answerKey={answerKey} status={keyStatus} onChange={setAnswerKey} onApprove={approveAnswerKey} onReset={resetAnswerKey} />
+        {keyReady ? (
+          <KeyEditor answerKey={answerKey} status={keyStatus} onChange={setAnswerKey} onApprove={approveAnswerKey} onReset={resetAnswerKey} />
+        ) : (
+          <div className="card gw-key"><span className="card-desc" role="status">Loading your answer key…</span></div>
+        )}
       </div>
 
       <input

@@ -24,8 +24,9 @@ export interface GradedAnswer {
   graded?: boolean;
   awardedPoints?: number;
   feedback?: string;
-  /** The teacher flipped this mark. */
+  /** The teacher flipped this mark; original keeps the AI's mark so flipping back restores it. */
   changed?: boolean;
+  original?: { correct: boolean; awardedPoints: number };
 }
 
 export interface GradePagePayload {
