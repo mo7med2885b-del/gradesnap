@@ -26,7 +26,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { ensureGuestAuth, isFirebaseConfigured, loadRuntimeConfig, type RuntimeConfig } from "./firebase";
+import { ensureGuestAuth, isFirebaseConfigured, loadRuntimeConfig } from "./firebase";
 import {
   checkChromeNanoStatus,
   downloadChromeNano,
@@ -125,7 +125,6 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
     try { return sessionStorage.getItem("gradesnap_nano_prompt_dismissed") === "1"; } catch { return false; }
   });
   const [nanoDownloadErr, setNanoDownloadErr] = useState<string | null>(null);
-  const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfig | null>(null);
   const [savedKey, setSavedKey] = useState<SavedKey | null>(() => (classData ? null : loadLocalKey()));
   const answerKey = savedKey?.questions ?? (sampleData.assignment.questions as AnswerKeyQuestion[]);
   const [onDeviceCount, setOnDeviceCount] = useState(0);
@@ -160,7 +159,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
       return;
     }
     void checkChromeNanoStatus().then(({ state }) => setNanoState(state));
-    if (isFirebaseConfigured) void loadRuntimeConfig().then(setRuntimeCfg);
+    if (isFirebaseConfigured) void loadRuntimeConfig();
   }, [sharedToken]);
 
   // A real class: follow its saved pages live (the phone writes to the same place).
@@ -499,7 +498,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
           <h2 className="page-heading">{titles[tab]}</h2>
           <div className="status-bar">
             <span className="pill pill-local"><Cpu size={13} /> {onDeviceCount} on-device</span>
-            <span className="pill pill-cloud"><Cloud size={13} /> {cloudCount}/{runtimeCfg?.dailyCloudGradingCap ?? 30} cloud</span>
+            <span className="pill pill-cloud"><Cloud size={13} /> {cloudCount} cloud</span>
           </div>
         </header>
 
