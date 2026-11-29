@@ -8,7 +8,7 @@
 ![Web](https://img.shields.io/badge/Web-React_%2B_TypeScript-61DAFB)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue)](LICENSE)
 
-**GradeSnap** is a multi-platform grading and parent-communication assistant for K-12 teachers, built on **Android and the web** from a single Firebase project for **#BuildHybridAI 2026**. When Gemini Nano is available on the device, GradeSnap transcribes handwritten worksheets locally — free, offline, and private — while deterministic app code computes every score. When a device lacks Nano, when handwriting is unclear, or when generating translated parent voice notes and open-ended essay feedback, **Firebase AI Logic** routes or escalates seamlessly to Cloud Gemini.
+**GradeSnap** is a grading and parent-report app for K-12 teachers on **Android and the web**, built for **#BuildHybridAI 2026**. Gemini Nano reads handwritten worksheets on the device when it can, app code computes every score, and **Firebase AI Logic** uses Cloud Gemini when it cannot.
 
 ### Live app — Try it in 60 seconds (no sign-up, no Nano hardware required)
 
@@ -30,20 +30,18 @@
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/overview.png" width="200" alt="Class overview with Nano Ready badge"> | <img src="docs/screenshots/grade.png" width="200" alt="Worksheet and essay grading controls"> | <img src="docs/screenshots/parent-report.png" width="200" alt="Translated parent report with voice and share link"> | <img src="docs/screenshots/class-summary.png" width="200" alt="Class summary with common mistakes and reteach skills"> |
 
-<sub>Real Android build on Samsung Galaxy S25 Ultra (status bar cropped). Every student name, score, and worksheet is fictional.</sub>
-
 ## The problem
 
-Teachers with large classes spend evenings grading handwritten worksheets by hand, and parents receive a bare score — often in a language they cannot read — without knowing what went wrong or how to help at home. Phones are already in classrooms, while AI subscriptions and mobile data budgets often are not (GSMA's *State of Mobile Internet Connectivity 2025* names affordability as the main barrier to mobile internet use). Uploading stacks of children's handwritten work to consumer chatbots one photo at a time is slow, costly, and raises student-privacy concerns.
+Teachers spend evenings grading handwritten work by hand. Parents often get a bare score, sometimes in a language they cannot read. Uploading stacks of children's work to consumer chatbots is slow, hits usage limits and raises privacy concerns.
 
 ## What it does
 
-1. **Batch-capture worksheets** from the phone camera, photo library, or browser drag-and-drop (plus a printable worksheet template).
-2. **Transcribe on-device first (`PREFER_ON_DEVICE`)** with Gemini Nano, showing an honest engine badge (`On-device` vs `Cloud`) and live elapsed timer on every run.
-3. **Mark against a key the teacher approves**: type the answers, or add a photo of a blank worksheet and let Cloud Gemini draft them. The draft is used only after the teacher approves it, and a signed-in class keeps the key in Firestore (web and Android). App code computes every score for four item types (`exact`, `choice`, `rating`, `open`); full paragraphs go to **Essay mode** (`ONLY_IN_CLOUD`).
-4. **Keep the teacher in charge**: inspect the original worksheet photo next to every extracted answer, review low-confidence flags, and flip any mark in one tap (`Changed by you`).
-5. **Write grounded parent reports**: pick a student and language and press Generate (Nano first for supported languages, Cloud fallback otherwise, rejecting any draft that alters a number), then generates a **Cloud Gemini TTS voice note** and an unguessable **parent share link**.
-6. **Plan tomorrow's lesson**: app code tallies exact class mistakes and students below 70%, and the model rewrites those verified facts into a friendly two-sentence reteach plan.
+1. **Capture worksheets** in batches from the camera, photo library or browser (printable template included).
+2. **Read them on-device first** with Gemini Nano, with an engine badge (`On-device` or `Cloud`) and a timer on every run.
+3. **Mark against a key the teacher approves**, typed or drafted by Cloud Gemini from a blank worksheet. Paragraphs go to **Essay mode**.
+4. **Keep the teacher in charge**: compare each answer with the photo and flip any mark in one tap.
+5. **Write parent reports** with a Cloud Gemini voice note and an unguessable share link.
+6. **Plan tomorrow's lesson** from class mistakes counted in code.
 
 ## How it works
 
@@ -71,24 +69,9 @@ flowchart LR
 | Class summary (`What to reteach`) | **Counted in code** + worded via `ONLY_ON_DEVICE` / `ONLY_IN_CLOUD` | Mistakes and struggling students are counted exactly in code; the model only words the two-sentence plan |
 | Parent voice note (audio synthesis) | `ONLY_IN_CLOUD` (`ResponseModality.AUDIO`) | Multimodal TTS audio for parents who prefer listening in their own language |
 
-**Runtime SDK highlight (`HybridGrader.kt` & `hybridAi.ts`):**
-
-```kotlin
-// Android: compact JSON transcription on Gemini Nano, automatic cloud fallback & escalation
-private fun buildModel(mode: InferenceMode, option: OnDeviceModelOption = modelOption) =
-    Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-        modelName = cloudModelName,
-        generationConfig = generationConfig {
-            temperature = 0.0f; maxOutputTokens = 512
-            responseMimeType = "application/json"; responseSchema = this@HybridGrader.responseSchema
-        },
-        onDeviceConfig = OnDeviceConfig(mode = mode, modelOption = option, maxOutputTokens = 256, temperature = 0.0f, topK = 1)
-    )
-```
-
 **Measured on-device accuracy (honest benchmark):** Tested via `BenchActivity` on a **Samsung Galaxy S25 Ultra** across **9 synthetic test worksheet pages** (90 answers total): **~3 seconds per page**, **88/90 answers** transcribed accurately, **9/9 student names** matched, and **8/9 exact page scores** (1 scratched-out answer misread before teacher review).
 
-**Privacy:** When a page is graded on-device, the worksheet photo never leaves the phone or browser; only text scores sync to Firestore. Shared parent links expose only the child's first name, translated note, and voice audio via an unguessable token (`allow get: if true; allow list: if false`).
+**Privacy:** On-device grading keeps the photo on the phone or browser; only text results sync. A parent link shows only the child's first name, the note and its audio, behind a random token that cannot be listed.
 
 ## How Firebase is used
 
@@ -103,14 +86,10 @@ private fun buildModel(mode: InferenceMode, option: OnDeviceModelOption = modelO
 
 ## Features
 
-- **Android + Web parity** backed by one Firestore class and shared prompt/schema design
-- **Batch grading queue** with live per-page status, elapsed timer, and one-tap retry on failed pages
-- **Original photo + marks view** with one-tap teacher override (`Changed by you` badge)
-- **Saved answer key**, typed or drafted by AI and approved by the teacher, with four item types (`exact`, `choice`, `rating`, `open`) + printable HTML sheet
-- **Essay / open-ended grading mode** with optional teacher rubric, strengths, improvements, and grammar fixes
-- **Hybrid parent report** with strict number-grounding verification, **Cloud TTS voice note**, and **1-click share link**
-- **Hybrid class summary** combining exact code-counted mistakes with a model-worded 10-minute reteach plan
-- **Student tracking dashboard** with illustrated avatars, skill mastery bars, and quiz trend charts
+- One class shared live between Android and the web
+- Batch queue with per-page status and one-tap retry
+- Essay mode with an optional rubric
+- Student dashboard with skill bars and quiz trends
 
 ## Project structure
 

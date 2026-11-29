@@ -250,7 +250,7 @@ fun ReportsScreen(
                                     val tts = Firebase.remoteConfig.getString("tts_model").ifBlank { "gemini-3.8-flash-tts" }
                                     val audio = withContext(Dispatchers.Default) { speak(tts, text) }
                                     val uid = Firebase.auth.currentUser?.uid ?: error("Sign in first")
-                                    val token = "${student.id}-${System.currentTimeMillis().toString(36)}"
+                                    val token = java.util.UUID.randomUUID().toString()
                                     saveShared(uid, token, student.first, text, lang, audio)
                                     val url = "https://gradesnap-5a26a.web.app/?report=$token"
                                     if (classId != null) {

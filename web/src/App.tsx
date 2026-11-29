@@ -324,7 +324,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
       const uid = await ensureGuestAuth();
       const tts = await withRetry(() => synthesizeVoiceNote(report.text, lang));
       setVoice({ url: tts.audioDataUrl, meta: `${tts.modelUsed} · ${(tts.latencyMs / 1000).toFixed(1)}s` });
-      const token = `${selectedStudent.id}-${Date.now().toString(36)}`;
+      const token = crypto.randomUUID();
       await saveSharedReport(uid, token, { firstName: selectedStudent.firstName, translatedText: report.text, language: lang, audioDataUrl: tts.audioDataUrl });
       const url = `${window.location.origin}/?report=${token}`;
       setShareUrl(url);
@@ -433,7 +433,7 @@ export default function App({ classData, onSignOut }: AppProps = {}) {
           {shared && (
             <>
               {shared.audioDataUrl && <audio controls src={shared.audioDataUrl} style={{ width: "100%" }} />}
-              <div className="report-box">{shared.translatedText}</div>
+              <div className="report-box" dir="auto" style={{ whiteSpace: "pre-line" }}>{shared.translatedText}</div>
             </>
           )}
         </div>
