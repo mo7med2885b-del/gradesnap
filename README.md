@@ -20,10 +20,9 @@
 4. Open **Reports**, select **Mateo Rivera** (`Spanish`) — press **Generate** for a parent report with every score verified in code, then click **Voice + link** to hear the spoken audio note and open the parent share page.
 5. Open **Summary** to see exact mistake counts computed in code paired with a two-sentence reteach plan worded by the model.
 
-<!-- Add once public on YouTube:
 ## Demo video
-[![Watch the GradeSnap 2:40 demo](https://img.youtube.com/vi/VIDEO_ID/maxresdefault.jpg)](https://youtu.be/VIDEO_ID)
--->
+
+[![Watch the GradeSnap demo](https://img.youtube.com/vi/OizARU1C6F0/maxresdefault.jpg)](https://youtu.be/OizARU1C6F0)
 
 ## Screenshots
 
